@@ -1,0 +1,7 @@
+project_id = "tahajjud-prompter"
+
+[functions.qf-proxy]
+# The app calls with the publishable key on the `apikey` header. Publishable
+# keys are not JWTs, so the platform JWT check is off and the function checks
+# the key itself. It also only forwards allow-listed read-only paths.
+verify_jwt = false
