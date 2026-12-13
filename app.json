@@ -10,7 +10,7 @@
     "backgroundColor": "#16132B",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.tahajjud.prompter",
+      "bundleIdentifier": "com.tahajjudbuddy.app",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Listens to your recitation so it can prompt the next ayah when you pause.",
         "UIBackgroundModes": [
@@ -20,7 +20,7 @@
       }
     },
     "android": {
-      "package": "com.tahajjud.prompter",
+      "package": "com.tahajjudbuddy.app",
       "adaptiveIcon": {
         "backgroundColor": "#FAF6EB",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -51,6 +51,9 @@
           "enableNotifications": true,
           "enablePhoneStateHandling": false,
           "enableDeviceDetection": false,
+          "iosConfig": {
+            "notificationUsageDescription": "Wakes you for tahajjud, and tells you when your circle needs you."
+          },
           "iosBackgroundModes": {
             "useAudio": true,
             "useProcessing": true
@@ -85,6 +88,13 @@
       ],
       "expo-asset",
       "expo-font",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": true,
+          "faceIDPermission": false
+        }
+      ],
       "expo-web-browser",
       "expo-status-bar",
       [

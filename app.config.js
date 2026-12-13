@@ -1,8 +1,21 @@
-// app.json holds the configuration. This only adds the iOS "time-sensitive
-// notifications" right (the alarm backup then gets through Sleep Focus) to EAS
-// builds: Apple gives it to paid developer accounts only, so a local build
-// signed with a free account would fail with it. Set in eas.json.
-module.exports = ({ config }) =>
-  process.env.TIME_SENSITIVE === '1'
-    ? { ...config, ios: { ...config.ios, entitlements: { ...config.ios?.entitlements, 'com.apple.developer.usernotifications.time-sensitive': true } } }
-    : config;
+// app.json holds the configuration. This adds what depends on where it's built:
+//
+//  - iOS, with a paid Apple developer account (EAS builds; TIME_SENSITIVE in
+//    eas.json): notifications that get through Sleep Focus, and notifications
+//    from circles. A local build signed with a free account would fail with them.
+//  - Android: Firebase's google-services.json, once it's in this folder.
+//    Without it the app works, but can't receive notifications from circles.
+/* global __dirname */
+const fs = require('fs');
+
+const FIREBASE = './google-services.json';
+
+module.exports = ({ config }) => {
+  const out = { ...config, android: { ...config.android, ...(fs.existsSync(`${__dirname}/google-services.json`) && { googleServicesFile: FIREBASE }) } };
+  if (process.env.TIME_SENSITIVE !== '1') return out;
+  return {
+    ...out,
+    ios: { ...out.ios, entitlements: { ...out.ios?.entitlements, 'com.apple.developer.usernotifications.time-sensitive': true } },
+    plugins: out.plugins.map((p) => (Array.isArray(p) && p[0] === 'expo-notifications' ? [p[0], { ...p[1], enableRemoteNotifications: true }] : p)),
+  };
+};

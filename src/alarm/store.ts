@@ -5,6 +5,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import type { CircleAlarm } from '../circles/api';
 
 export type AlarmSettings = {
   enabled: boolean;
@@ -19,8 +20,20 @@ export type AlarmSettings = {
   recitation: boolean;
   /** Id of the native alarm currently scheduled, if any. */
   nativeId: string | null;
+  /** When the native alarm was last scheduled (ms): it can't have rung before that. */
+  setAt: number | null;
+  /** The last ring they answered ("I'm awake" or "5 more minutes"), by the time it rang (ms). */
+  answered: number | null;
+  /** "5 more minutes" on iPhone: a one-time alarm. */
+  snooze: { id: string; at: number } | null;
   /** Whose voice the scheduled alarm recites in; null for the default sound. */
   reciter: number | null;
+  /** Waking with a circle: hour and minute are then its time here (src/circles/sync.ts). `told`: the circle knows this phone is ready. */
+  circle: ({ id: string; name: string; told: boolean } & CircleAlarm) | null;
+  /** The alarm they had before, for when the circle's goes away. */
+  own: { enabled: boolean; hour: number | null; minute: number | null } | null;
+  /** A circle whose alarm they stopped following, not told yet (it may have been offline). */
+  leaving: string | null;
 };
 
 type AlarmState = AlarmSettings & { set: (patch: Partial<AlarmSettings>) => void };
@@ -35,7 +48,13 @@ export const useAlarm = create<AlarmState>()(
       wudu: true,
       recitation: true,
       nativeId: null,
+      setAt: null,
+      answered: null,
+      snooze: null,
       reciter: null,
+      circle: null,
+      own: null,
+      leaving: null,
       set: (patch) => set(patch),
     }),
     { name: 'alarm', storage: createJSONStorage(() => AsyncStorage) },

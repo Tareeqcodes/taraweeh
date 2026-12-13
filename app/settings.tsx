@@ -1,6 +1,6 @@
 /**
- * Settings: how long to wait before a hint, whose voice, your nights, then
- * your account (sign out, delete). Light or dark is one icon in the header.
+ * Settings: how long to wait before a hint, whose voice, then your
+ * account (sign out, delete). Light or dark is one icon in the header.
  * Everything else is automatic:
  *  - hint loudness follows the phone's own volume buttons;
  *  - the screen always dims during prayer;
@@ -91,7 +91,6 @@ export default function SettingsScreen() {
           accessibilityLabel={`Voice: ${voice.name}. Change`}
           first
         />
-        <Row title="Your nights" subtitle="Past nights and ayahs to revise" onPress={() => router.push('/history')} />
 
         <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Icon name="speaker" size={14} color={c.muted} />
@@ -161,7 +160,7 @@ function Account() {
   const confirm = () =>
     Alert.alert(
       'Delete your account?',
-      'This deletes your name, email, photo and place on the Together map for good. Your nights and settings stay on this phone.',
+      'This deletes your name, email, photo, circles and place on the Together map for good. Your nights and settings stay on this phone.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete account', style: 'destructive', onPress: () => void remove() },
@@ -255,7 +254,7 @@ function Profile() {
             {busy ? 'Signing in…' : 'Sign in with Google'}
           </Txt>
           <Txt v="small" color={c.muted} style={{ fontFamily: F.regular, fontSize: 12.5 }}>
-            Only for Together
+            Only for Together and circles
           </Txt>
         </View>
         <Icon name="chevronRight" size={15} color={c.faint} />

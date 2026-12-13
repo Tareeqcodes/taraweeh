@@ -4,10 +4,13 @@
  * Long-press a row to mark or unmark it as memorised.
  */
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, TextInput, View } from 'react-native';
 import { SURAHS, type SurahInfo } from '../src/data/surahs';
+import { goalProgress } from '../src/journey/goal';
+import { useRecited } from '../src/journey/recited';
+import { useJourney } from '../src/journey/store';
 import { memorisedStatus, useMemorised, type MemorisedStatus } from '../src/store/memorised';
 import { continuePoint, useSessions } from '../src/store/sessions';
 import { useTonight } from '../src/store/tonight';
@@ -42,6 +45,11 @@ export default function ChooseSurah() {
   const sessions = useSessions((x) => x.sessions);
   const manual = useMemorised((x) => x.manual);
   const setManual = useMemorised((x) => x.setManual);
+  // Opened from Journey's goal, a tap chooses the surah to work towards instead of tonight's.
+  const forGoal = useLocalSearchParams<{ goal?: string }>().goal === '1';
+  const { goal, setGoal } = useJourney();
+  const recited = useRecited((x) => x.recited);
+  const progress = goal && !forGoal ? goalProgress(goal, recited) : null;
   const [query, setQuery] = useState('');
   const [picking, setPicking] = useState<SurahInfo | null>(null);
   const tonightAyah = useTonight((x) => x.ayah);
@@ -81,7 +89,16 @@ export default function ChooseSurah() {
   // Tapping a surah asks where to start in it, right here: then back to Home.
   // Suggested: tonight's ayah in tonight's surah, else where you stopped in it, else ayah 1.
   const startOf = (s: SurahInfo) => (tonight === s.number ? tonightAyah : cont?.surah === s.number ? cont.ayah : 1);
-  const open = (s: SurahInfo) => setPicking(s);
+  const open = (s: SurahInfo) => {
+    if (!forGoal) return setPicking(s);
+    setGoal({ kind: 'surah', number: s.number });
+    close();
+  };
+  const openGoal = () => {
+    if (!progress?.next) return;
+    useTonight.getState().choose(progress.next.surah, progress.next.ayah);
+    close();
+  };
   const pick = (s: SurahInfo, ayah: number) => {
     useTonight.getState().choose(s.number, ayah);
     close();
@@ -97,7 +114,7 @@ export default function ChooseSurah() {
     <Screen>
       <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Txt v="title" style={{ fontFamily: F.semibold, fontSize: 24, lineHeight: 32, letterSpacing: -0.7 }} accessibilityRole="header">
-          Choose a surah
+          {forGoal ? 'Which surah?' : 'Choose a surah'}
         </Txt>
         <Pressable
           onPress={() => router.back()}
@@ -173,32 +190,17 @@ export default function ChooseSurah() {
         keyboardDismissMode="on-drag"
         initialNumToRender={14}
         ListHeaderComponent={
-          query ? undefined : (
-            <Pressable
-              onPress={openAny}
-              accessibilityRole="button"
-              accessibilityLabel={`Any surah. The app finds it as you recite${tonight === 0 ? ', chosen' : ''}`}
-              accessibilityState={{ selected: tonight === 0 }}
-              style={({ pressed }) => ({
-                height: 64,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 12,
-                borderBottomWidth: 1,
-                borderBottomColor: c.divider,
-                opacity: pressed ? 0.7 : 1,
-              })}
-            >
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Txt v="body" numberOfLines={1} style={{ fontFamily: F.medium, fontSize: 15 }}>
-                  Any surah
-                </Txt>
-                <Txt v="small" color={c.muted} numberOfLines={1} style={{ fontFamily: F.regular, fontSize: 12 }}>
-                  The app finds it as you recite
-                </Txt>
-              </View>
-              <Icon name={tonight === 0 ? 'check' : 'chevronRight'} size={15} color={tonight === 0 ? c.ink : c.faint} />
-            </Pressable>
+          query || forGoal ? undefined : (
+            <>
+              {progress?.next && (
+                <TopRow
+                  title={progress.button}
+                  subtitle={`${SURAHS[progress.next.surah - 1].name} from ayah ${progress.next.ayah}`}
+                  onPress={openGoal}
+                />
+              )}
+              <TopRow title="Any surah" subtitle="The app finds it as you recite" chosen={tonight === 0} onPress={openAny} />
+            </>
           )
         }
         ListEmptyComponent={
@@ -260,5 +262,29 @@ export default function ChooseSurah() {
         />
       )}
     </Screen>
+  );
+}
+
+/** The rows above the list: go on with the goal, or let the app find the surah. */
+function TopRow({ title, subtitle, chosen, onPress }: { title: string; subtitle: string; chosen?: boolean; onPress: () => void }) {
+  const c = usePalette();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}. ${subtitle}${chosen ? ', chosen' : ''}`}
+      accessibilityState={{ selected: !!chosen }}
+      style={({ pressed }) => ({ height: 64, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: c.divider, opacity: pressed ? 0.7 : 1 })}
+    >
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Txt v="body" numberOfLines={1} style={{ fontFamily: F.medium, fontSize: 15 }}>
+          {title}
+        </Txt>
+        <Txt v="small" color={c.muted} numberOfLines={1} style={{ fontFamily: F.regular, fontSize: 12 }}>
+          {subtitle}
+        </Txt>
+      </View>
+      <Icon name={chosen ? 'check' : 'chevronRight'} size={15} color={chosen ? c.ink : c.faint} />
+    </Pressable>
   );
 }

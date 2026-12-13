@@ -15,18 +15,18 @@ function startOfDay(ts: number): number {
   return d.getTime();
 }
 
-/** Ayahs confirmed in a session, sorted. */
+/** Ayahs of the night's surah confirmed in a session, sorted. */
 export function recitedIn(s: Session): number[] {
   const set = new Set<number>();
-  for (const e of s.events) if (e.kind === 'confirmed') set.add(e.ayah);
+  for (const e of s.events) if (e.kind === 'confirmed' && e.surah === s.surah) set.add(e.ayah);
   return [...set].sort((a, b) => a - b);
 }
 
-/** Ayahs hinted in a session, in order, without repeats. */
+/** Ayahs of the night's surah hinted in a session, in order, without repeats. */
 export function hintedIn(s: Session): number[] {
   const seen = new Set<number>();
   const out: number[] = [];
-  for (const e of s.events) if (e.kind === 'hint' && !seen.has(e.ayah)) out.push((seen.add(e.ayah), e.ayah));
+  for (const e of s.events) if (e.kind === 'hint' && e.surah === s.surah && !seen.has(e.ayah)) out.push((seen.add(e.ayah), e.ayah));
   return out;
 }
 

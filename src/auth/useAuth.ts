@@ -1,6 +1,6 @@
 /**
  * Google sign-in through Supabase Auth (build plan D8). Only Together needs
- * an account: appearing on the map and sending duas.
+ * an account: appearing on the map, and circles.
  *
  * Flow: Supabase gives a Google sign-in URL → it opens in the system's secure
  * sign-in browser → Google and Supabase redirect to tahajjud://auth-callback
@@ -10,6 +10,7 @@ import type { User } from '@supabase/supabase-js';
 import * as WebBrowser from 'expo-web-browser';
 import { create } from 'zustand';
 import { useSettings } from '../store/settings';
+import { whenSigningOut } from './signOut';
 import { redirectParams } from './redirect';
 import { supabase } from './supabase';
 
@@ -97,7 +98,8 @@ export async function signInWithGoogle(): Promise<boolean> {
 
 export async function signOut() {
   if (!supabase) return;
-  // Leave the map first, while the session can still prove who we are.
+  // Leave the map and the circles' notifications first, while the session can still prove who we are.
+  await whenSigningOut();
   await supabase.rpc('leave_presence').then(
     () => {},
     () => {},
@@ -118,6 +120,7 @@ export async function deleteAccount(): Promise<boolean> {
     return false;
   }
   useSettings.getState().set({ showOnMap: false });
+  await whenSigningOut();
   // The account is gone, so only the copy on this phone is left to clear.
   await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
   return true;

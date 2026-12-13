@@ -3,13 +3,23 @@
  * under the arched illustration, then Begin.
  */
 import { router } from 'expo-router';
-import { Image, ScrollView, View } from 'react-native';
+import * as Network from 'expo-network';
+import { Image, Pressable, ScrollView, View } from 'react-native';
+import { MODEL_MB } from '../src/asr/modelAssets';
+import { agreeToModelDownload, useModelDownload } from '../src/asr/modelDownload';
 import { AppHeader, ArrowButton, Screen, Txt } from '../src/ui/components';
 import { F } from '../src/ui/tokens';
 import { usePalette } from '../src/ui/useTheme';
 
 export default function Welcome() {
   const c = usePalette();
+  const haveModel = useModelDownload((x) => x.phase === 'ready');
+  const mobileData = Network.useNetworkState().type === Network.NetworkStateType.CELLULAR;
+  const begin = (wifiOnly: boolean) => {
+    // Downloads quietly while they set up; nothing waits for it here.
+    if (!haveModel) void agreeToModelDownload({ wifiOnly });
+    router.push('/onboarding');
+  };
   return (
     <Screen>
       <AppHeader />
@@ -55,7 +65,21 @@ export default function Welcome() {
       </ScrollView>
 
       <View style={{ paddingBottom: 12, paddingTop: 8 }}>
-        <ArrowButton label="Begin" height={60} onPress={() => router.push('/onboarding')} />
+        <ArrowButton label="Begin" height={60} onPress={() => begin(false)} />
+        {!haveModel && (
+          <View style={{ marginTop: 12, flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', columnGap: 6 }}>
+            <Txt v="small" color={c.muted} style={{ fontFamily: F.regular, fontSize: 12 }}>
+              Includes a {MODEL_MB} MB download{mobileData ? ' on mobile data.' : ', so it works offline.'}
+            </Txt>
+            {mobileData && (
+              <Pressable onPress={() => begin(true)} accessibilityRole="button" accessibilityHint="Begin now and download later, on Wi-Fi" hitSlop={12}>
+                <Txt v="small" style={{ fontFamily: F.semibold, fontSize: 12 }}>
+                  Wait for Wi-Fi
+                </Txt>
+              </Pressable>
+            )}
+          </View>
+        )}
       </View>
     </Screen>
   );

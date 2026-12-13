@@ -10,23 +10,28 @@
 import { useKeepAwake } from 'expo-keep-awake';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import { BackHandler, Platform, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import { completeRinging, snoozeRinging } from '../src/alarm/schedule';
 import { useAlarm, WAKE_AYAH } from '../src/alarm/store';
 import { ayahAudioFile, cacheAyahAudio } from '../src/data/AudioCache';
-import { surahInfo } from '../src/data/surahs';
-import { isSurahReady } from '../src/data/usePrepareSurah';
+import { modelAssetsReady } from '../src/asr/modelAssets';
 import { configurePrayerAudioMode } from '../src/audio/HintPlayer';
 import { minutesBeforeFajr } from '../src/prayer/fajr';
 import { useMinute, usePlace } from '../src/prayer/place';
 import { useSettings } from '../src/store/settings';
-import { ANY_SURAH, useTonight } from '../src/store/tonight';
+import { useTonight } from '../src/store/tonight';
 import { fetchPrayingNow, groupDigits, type CountryNow } from '../src/together/api';
-import { ArrowButton, Txt } from '../src/ui/components';
+import { useCircle } from '../src/circles/store';
+import { iAmUp, refreshCircles } from '../src/circles/sync';
+import { whenLabel } from '../src/circles/time';
+import { reciterById } from '../src/data/reciters';
+import { ArrowButton, Txt, Waveform } from '../src/ui/components';
+import { UpDots } from '../src/ui/Night';
+import { SlideToWake } from '../src/ui/SlideToWake';
 import { hasSvg } from '../src/ui/optionalNative';
-import { F, night } from '../src/ui/tokens';
+import { F, night, NIGHT_DEEP } from '../src/ui/tokens';
 import { PaletteOverride } from '../src/ui/useTheme';
 
 const c = night;
@@ -45,13 +50,24 @@ function Ring() {
   const params = useLocalSearchParams<{ preview?: string; alarmId?: string }>();
   const preview = params.preview === '1';
   const alarmId = params.alarmId ?? useAlarm.getState().nativeId;
-  const { prayingNow, wudu, recitation } = useAlarm();
+  const { prayingNow, wudu, recitation, circle: followed } = useAlarm();
+  const circle = useCircle(followed?.id);
+  // Whether tonight's numbers have come in: without internet the alarm rings all the same, and they're left out.
+  const [fresh, setFresh] = useState(false);
   const reciter = useSettings((x) => x.reciter);
   const place = usePlace();
   const now = useMinute();
   const [step, setStep] = useState<'ring' | 'wudu'>('ring');
   const [countries, setCountries] = useState<CountryNow[] | null>(null);
   const player = useRef<AudioPlayer | null>(null);
+
+  // While it rings, Android's Back button does nothing: leaving would keep it ringing with no way to stop it.
+  const ringing = step === 'ring' && !preview;
+  useEffect(() => {
+    if (!ringing) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+    return () => sub.remove();
+  }, [ringing]);
 
   const stopAudio = () => {
     try {
@@ -63,9 +79,21 @@ function Ring() {
     player.current = null;
   };
 
+  useEffect(() => {
+    if (!followed) return;
+    let live = true;
+    const look = () => void refreshCircles().then((ok) => live && setFresh(ok));
+    look();
+    const t = setInterval(look, 15_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [followed]);
+
   // Who else is up: real numbers only, and nothing at all if offline.
   useEffect(() => {
-    if (!prayingNow) return;
+    if (!prayingNow || followed) return;
     let live = true;
     fetchPrayingNow().then(
       (x) => live && setCountries(x),
@@ -74,7 +102,7 @@ function Ring() {
     return () => {
       live = false;
     };
-  }, [prayingNow]);
+  }, [prayingNow, followed]);
 
   // The recitation. On Android the alarm itself is already looping it; on iOS
   // AlarmKit stops when the app opens, and a preview has no native alarm, so
@@ -111,7 +139,10 @@ function Ring() {
   // The screen answers at once; stopping the alarm finishes behind it.
   const awake = () => {
     stopAudio();
-    if (!preview) void completeRinging(alarmId);
+    if (!preview) {
+      void completeRinging(alarmId);
+      iAmUp();
+    }
     if (wudu) setStep('wudu');
     else if (preview) leave();
     else router.replace('/');
@@ -127,9 +158,9 @@ function Ring() {
   const begin = () => {
     const t = useTonight.getState();
     const surah = t.surah ?? 67;
-    const ayahs = surah === ANY_SURAH ? 0 : surahInfo(surah).ayahs;
     if (preview) return leave();
-    if (isSurahReady(reciter, surah, ayahs)) router.replace({ pathname: '/prayer', params: { surah, ayah: t.surah ? t.ayah : 1 } });
+    // Hints download as they're needed (or stay silent): only the speech model must be here.
+    if (modelAssetsReady()) router.replace({ pathname: '/prayer', params: { surah, ayah: t.surah ? t.ayah : 1 } });
     else router.replace('/');
   };
 
@@ -160,6 +191,56 @@ function Ring() {
             </Txt>
           </Pressable>
         )}
+      </View>
+    );
+  }
+
+  const snooze = (
+    <Pressable onPress={later} accessibilityRole="button" style={{ height: 48, marginTop: 6, alignItems: 'center', justifyContent: 'center' }}>
+      <Txt v="body" color={c.text2} style={{ fontFamily: F.regular, fontSize: 15 }}>
+        {preview ? 'Close preview' : '5 more minutes'}
+      </Txt>
+    </Pressable>
+  );
+
+  if (followed) {
+    return (
+      <View style={{ flex: 1, backgroundColor: NIGHT_DEEP, paddingTop: insets.top + 30, paddingBottom: insets.bottom + 10, paddingHorizontal: 24 }}>
+        <Txt v="label" color={c.muted} center>
+          {followed.name}
+          {followed.kind === 'fajr' ? ` · ${whenLabel(followed)}` : ''}
+        </Txt>
+        <Txt v="title" center maxFontSizeMultiplier={1.1} accessibilityLabel={`${h}:${m}`} style={{ marginTop: 6, fontFamily: F.regular, fontSize: 108, lineHeight: 116, letterSpacing: -4 }}>
+          {h}
+          <Txt v="title" color={c.amber} maxFontSizeMultiplier={1.1} style={{ fontFamily: F.regular, fontSize: 108, lineHeight: 116 }}>
+            :
+          </Txt>
+          {m}
+        </Txt>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          {fresh && circle && circle.up !== null ? (
+            <View accessible accessibilityLabel={`${circle.up} of ${circle.members} are up`} style={{ alignItems: 'center' }}>
+              <UpDots up={circle.up} of={circle.members} size={16} />
+              <Txt v="h2" style={{ marginTop: 16, fontSize: 18, lineHeight: 24 }}>
+                {circle.up} of {circle.members} {circle.up === 1 ? 'is' : 'are'} up
+              </Txt>
+            </View>
+          ) : (
+            <Txt v="h2" style={{ fontSize: 18, lineHeight: 24 }}>
+              {fresh && circle?.someoneUp ? 'Someone is up' : 'The night is still. Rise gently.'}
+            </Txt>
+          )}
+          {recitation && (
+            <View style={{ marginTop: 18, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Waveform color={c.lavender} heights={[8, 16, 11]} barWidth={3} gap={3} />
+              <Txt v="small" color={c.muted} style={{ fontSize: 14 }}>
+                Al-Isra 17:79 · {reciterById(reciter).short}
+              </Txt>
+            </View>
+          )}
+        </View>
+        <SlideToWake label="I’m awake" onDone={awake} />
+        {snooze}
       </View>
     );
   }
@@ -209,11 +290,7 @@ function Ring() {
       </View>
 
       <ArrowButton tone="light" icon="moon" label="I’m awake" height={64} onPress={awake} />
-      <Pressable onPress={later} accessibilityRole="button" style={{ height: 48, marginTop: 6, alignItems: 'center', justifyContent: 'center' }}>
-        <Txt v="body" color={c.text2} style={{ fontFamily: F.regular, fontSize: 15 }}>
-          {preview ? 'Close preview' : '5 more minutes'}
-        </Txt>
-      </Pressable>
+      {snooze}
     </View>
   );
 }

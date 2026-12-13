@@ -1,7 +1,6 @@
 /**
- * Bottom tabs: Prayer · Together · Alarm (2026 redesign), built with
+ * Bottom tabs: Prayer · Journey · Together · Alarm, built with
  * expo-router's headless tabs so the bar matches the design exactly.
- * History and Revise live in Preferences now.
  */
 import { usePathname } from 'expo-router';
 import { TabList, TabSlot, Tabs, TabTrigger, type TabTriggerSlotProps } from 'expo-router/ui';
@@ -35,7 +34,7 @@ function TabButton({ icon, activeIcon, label, isFocused, ref: _ref, href: _href,
 
 export default function TabsLayout() {
   // Together is always dark, so its tab bar is too.
-  const dark = usePathname() === '/together';
+  const dark = usePathname().startsWith('/together');
   return (
     <PaletteOverride value={dark ? night : null}>
       <TabsBody />
@@ -54,7 +53,7 @@ function TabsBody() {
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-around',
-          paddingHorizontal: 24,
+          paddingHorizontal: 12,
           paddingTop: 4,
           paddingBottom: Math.max(insets.bottom, 10),
           backgroundColor: c.bg,
@@ -64,6 +63,9 @@ function TabsBody() {
       >
         <TabTrigger name="index" href="/" asChild>
           <TabButton icon="moonOutline" activeIcon="moon" label="Prayer" />
+        </TabTrigger>
+        <TabTrigger name="journey" href="/journey" asChild>
+          <TabButton icon="path" label="Journey" />
         </TabTrigger>
         <TabTrigger name="together" href="/together" asChild>
           <TabButton icon="globe" label="Together" />

@@ -16,8 +16,9 @@ import type { AyahText, Heard, Recognizer, RecognizerResult } from '../asr/Recog
 import { HintPlayer } from '../audio/HintPlayer';
 import { SilenceDetector, rmsDb } from '../audio/SilenceDetector';
 import type { Ayah, Session, Settings } from '../types';
-import { SessionEngine, type EngineState } from './SessionEngine';
-import { trackInRegion, type TrackResult } from './tracker';
+import { afterBasmalah, isOnlyBasmalah } from './basmalah';
+import { FATIHA_SURAH, OPENING_AYAHS, SessionEngine, type EngineState } from './SessionEngine';
+import { fitsAnotherOpening, trackFatiha, trackInRegion, type TrackResult } from './tracker';
 
 const SAMPLE_RATE = 16000;
 /** Audio the model hears each time: long enough for a few words of a slow, drawn-out reciter. */
@@ -119,6 +120,8 @@ export class PrayerController {
   private inferMs = 600;
   private status: ControllerStatus;
   private stopped = false;
+  private fatiha: AyahText[] | null = null;
+  private opens: AyahText[][] | null = null;
 
   constructor(opts: ControllerOptions) {
     this.opts = opts;
@@ -281,22 +284,51 @@ export class PrayerController {
       }
 
       // 2. Follow: where in the next few ayahs does what we heard fit?
+      //    At the start of a rak'ah Al-Fatiha has the first say: its words are
+      //    inside many other ayahs, and it is the likelier one there.
+      const said = heard ? afterBasmalah(heard.text) : '';
+      const letters = said.replace(/\s+/g, '').length;
       let track: TrackResult | null = null;
+      let fatiha: TrackResult | null = null;
       if (heard && heard.text && rec.ayahText) {
         const region = this.engine
           .trackingRegion()
           .map((x) => rec.ayahText!(x.surah, x.ayah))
           .filter((x): x is AyahText => x !== null);
         const pos = this.engine.position;
-        track = trackInRegion(heard.text, region, { surah: pos.surah, ayah: pos.ayah ?? this.engine.expectedAyah });
+        const anchor = { surah: pos.surah, ayah: pos.ayah ?? this.engine.expectedAyah };
+        const atStart = this.engine.beforeSurah;
+        // Mid-surah, "bismillah" may be part of the ayah itself (Hud 41, An-Naml 30).
+        if (!atStart) track = trackInRegion(heard.text, region, anchor);
+        track ??= trackInRegion(said, region, anchor);
+        if (atStart) {
+          fatiha = trackFatiha(said, this.fatihaText());
+          // The chosen surah may open with the same words (Al-Kahf): the better fit wins.
+          if (fatiha && track && track.matched > fatiha.matched) fatiha = null;
+          if (fatiha) track = null;
+        }
+        // Only a basmalah so far: it could be any surah, or Al-Fatiha. Wait for what follows.
+        if (!fatiha && (atStart || !track) && this.engine.surah !== FATIHA_SURAH && isOnlyBasmalah(heard.text)) {
+          this.status.lastTranscript = rec.lastTranscript;
+          this.engine.onRecognition(now, null, rec.lastTranscript, 0, windowMs);
+          return;
+        }
       }
 
       // 3. Search the whole Quran only when following can't place it: the
-      //    start, after rest, Al-Fatiha, another surah, or a lost position.
+      //    start, after rest, Al-Fatiha, another surah, or a lost position; and
+      //    while the place is still a guess, to let the search change its mind.
       // (Not for scraps of a few letters: the search can't place those anyway, and it is the slow part.)
-      const letters = heard ? heard.text.replace(/\s+/g, '').length : 0;
-      if (!track && heard && rec.identify && letters >= MIN_SEARCH_LETTERS) {
-        r = rec.identify(heard);
+      const guessing = track !== null && this.engine.isGuess(now, track.surah, track.ayah);
+      if (fatiha) {
+        r = { surah: FATIHA_SURAH, ayah: fatiha.ayah, ayahEnd: null, score: fatiha.quality, transcript: rec.lastTranscript };
+      } else if ((!track || guessing) && heard && rec.identify && letters >= MIN_SEARCH_LETTERS) {
+        r = rec.identify({ ...heard, text: said });
+        const ayah = r ? (r.ayahEnd ?? r.ayah) : 0;
+        // "Ar-rahman ar-rahim" alone is the basmalah of any surah, not a new Al-Fatiha.
+        if (r?.surah === FATIHA_SURAH && this.engine.surah !== FATIHA_SURAH && (ayah === 1 || (r.ayah === 3 && ayah === 3))) r = null;
+        if (r && r.surah > FATIHA_SURAH && ayah <= OPENING_AYAHS) r.ambiguous = fitsAnotherOpening(said, r.surah, this.openings());
+        if (guessing && (!r || r.ambiguous || !this.engine.isGuess(now, r.surah, ayah))) track = null;
       }
       this.inferMs = this.inferMs * 0.7 + (Date.now() - began) * 0.3;
       this.status.lastTranscript = rec.lastTranscript;
@@ -308,6 +340,20 @@ export class PrayerController {
     } finally {
       this.busy = false;
     }
+  }
+
+  /** Al-Fatiha 2 to 7, as the recognizer spells it. */
+  private fatihaText(): AyahText[] {
+    this.fatiha ??= [2, 3, 4, 5, 6, 7].map((a) => this.opts.recognizer.ayahText?.(FATIHA_SURAH, a) ?? null).filter((x): x is AyahText => x !== null);
+    return this.fatiha;
+  }
+
+  /** The first ayahs of every surah but Al-Fatiha. */
+  private openings(): AyahText[][] {
+    this.opens ??= Array.from({ length: 113 }, (_, i) =>
+      Array.from({ length: OPENING_AYAHS }, (_, a) => this.opts.recognizer.ayahText?.(i + 2, a + 1) ?? null).filter((x): x is AyahText => x !== null),
+    );
+    return this.opens;
   }
 
   private async playHint(surah: number, ayah: number) {

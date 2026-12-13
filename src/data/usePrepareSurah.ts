@@ -1,78 +1,79 @@
 /**
- * Makes sure everything prayer needs is on the phone before it starts:
- * the speech model (once, ~110 MB), the surah text, and the hint audio.
+ * Makes sure everything prayer needs is on the phone before it starts: the
+ * speech model with the Quran text (one download, usually finished during
+ * onboarding) and the hint audio.
  *
- * Text and audio download by themselves. The model waits for a tap, because
- * it is large and the user may be on mobile data.
+ * The model only downloads once the user has agreed to its size; until then,
+ * or while it waits for Wi-Fi, this reports what to ask.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { downloadModelAssets, modelAssetsReady } from '../asr/modelAssets';
+import { modelAssetsReady } from '../asr/modelAssets';
+import { agreeToModelDownload, continueModelDownload, useModelDownload } from '../asr/modelDownload';
 import { cacheSurahAudio, missingAyahs } from './AudioCache';
-import { isSurahTextCached, loadSurah } from './QuranStore';
 import { touchAudio } from './audioCap';
 
 /** `surah` 0 ("any surah"): only the speech model is needed up front; audio comes once the surah is known. */
 const ANY = 0;
 
 export type PrepareState =
-  | { kind: 'needsModel' }
+  | { kind: 'needsModel'; waitingForWifi: boolean }
   | { kind: 'working'; label: string; progress: number }
   | { kind: 'ready' }
-  | { kind: 'error'; message: string };
+  | { kind: 'error' };
 
 /** True when prayer can start right away for this surah and reciter. */
 export function isSurahReady(reciter: number, surah: number, ayahs: number) {
-  if (surah === ANY) return modelAssetsReady();
-  return modelAssetsReady() && isSurahTextCached(surah) && missingAyahs(reciter, surah, ayahs).length === 0;
+  return modelAssetsReady() && (surah === ANY || missingAyahs(reciter, surah, ayahs).length === 0);
 }
 
 export function usePrepareSurah(reciter: number, surah: number, ayahs: number) {
-  const [state, setState] = useState<PrepareState>(() =>
+  const model = useModelDownload();
+  const hasModel = model.phase === 'ready';
+  const [audio, setAudio] = useState<PrepareState>(() =>
     isSurahReady(reciter, surah, ayahs) ? { kind: 'ready' } : { kind: 'working', label: 'Checking…', progress: 0 },
   );
   const run = useRef(0);
 
-  const prepare = useCallback(
-    async (withModel: boolean) => {
-      const id = ++run.current;
-      const alive = () => id === run.current;
-      try {
-        if (!modelAssetsReady()) {
-          if (!withModel) return setState({ kind: 'needsModel' });
-          setState({ kind: 'working', label: 'Downloading the speech model', progress: 0 });
-          await downloadModelAssets((p) => alive() && setState({ kind: 'working', label: 'Downloading the speech model', progress: p }));
-        }
-        if (!alive()) return;
-        if (surah === ANY) return setState({ kind: 'ready' });
-        if (!isSurahTextCached(surah)) {
-          setState({ kind: 'working', label: 'Fetching the surah text', progress: 0 });
-          await loadSurah(surah);
-        }
-        if (!alive()) return;
+  const getAudio = useCallback(async () => {
+    const id = ++run.current;
+    const show = (s: PrepareState) => id === run.current && setAudio(s);
+    try {
+      if (surah !== ANY) {
         if (missingAyahs(reciter, surah, ayahs).length > 0) {
-          setState({ kind: 'working', label: 'Downloading hint audio', progress: 0 });
-          await cacheSurahAudio(reciter, surah, ayahs, (p) => alive() && setState({ kind: 'working', label: 'Downloading hint audio', progress: p }));
+          const label = 'Downloading hint audio';
+          show({ kind: 'working', label, progress: 0 });
+          await cacheSurahAudio(reciter, surah, ayahs, (progress) => show({ kind: 'working', label, progress }));
         }
         touchAudio(reciter, surah);
-        if (alive()) setState({ kind: 'ready' });
-      } catch (e) {
-        if (alive()) setState({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
       }
-    },
-    [reciter, surah, ayahs],
-  );
+      show({ kind: 'ready' });
+    } catch (e) {
+      console.warn('hint audio download failed', e);
+      show({ kind: 'error' });
+    }
+  }, [reciter, surah, ayahs]);
 
-  // Start automatically (everything except the large model download).
-  // Started on the next tick: the work is external (files, network), and
-  // prepare() reports its first status synchronously.
+  useEffect(() => void continueModelDownload(), []);
   useEffect(() => {
-    const timer = setTimeout(() => void prepare(false), 0); // already ready: prepare() just confirms it
+    if (!hasModel) return;
+    const timer = setTimeout(() => void getAudio(), 0);
     const runs = run;
     return () => {
       clearTimeout(timer);
       runs.current++; // ignore results from a run that outlived this screen or surah
     };
-  }, [prepare]);
+  }, [hasModel, getAudio]);
 
-  return { state, downloadModel: () => prepare(true), retry: () => prepare(modelAssetsReady()) };
+  let state: PrepareState = audio;
+  if (!hasModel) {
+    if (!model.agreed || model.phase === 'needsWifi') state = { kind: 'needsModel', waitingForWifi: model.agreed };
+    else if (model.phase === 'offline' || model.phase === 'failed') state = { kind: 'error' };
+    else state = { kind: 'working', label: 'Downloading the speech model', progress: model.progress };
+  }
+  return {
+    state,
+    hasModel,
+    downloadModel: () => void agreeToModelDownload(),
+    retry: () => void (hasModel ? getAudio() : continueModelDownload()),
+  };
 }

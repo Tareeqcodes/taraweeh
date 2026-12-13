@@ -15,7 +15,7 @@
  * feeds it sample states.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, Pressable, View } from 'react-native';
+import { Animated, BackHandler, Pressable, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { surahInfo } from '../data/surahs';
 import type { ControllerStatus } from '../engine/PrayerController';
@@ -79,6 +79,20 @@ export function PrayerView({ status, error, surah, onEnd }: PrayerViewProps) {
     if (disarm.current) clearTimeout(disarm.current);
     disarm.current = setTimeout(() => setArmed(false), CONFIRM_MS);
   };
+
+  // Android's Back button does what the speaker does (tap twice to end), so a
+  // prayer always ends properly and is saved.
+  const onBack = useRef(tapSpeaker);
+  useEffect(() => {
+    onBack.current = tapSpeaker;
+  });
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onBack.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
 
   let line: { text: string; arabic?: boolean } | null = null;
   let meta: string | null = null;

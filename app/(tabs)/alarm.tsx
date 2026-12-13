@@ -8,6 +8,8 @@ import { useCallback, useState } from 'react';
 import { AppState, Pressable, ScrollView, View } from 'react-native';
 import { alarmStatus, applyAlarm, openAlarmSettings, type AlarmStatus } from '../../src/alarm/schedule';
 import { useAlarm } from '../../src/alarm/store';
+import { keepMyOwn } from '../../src/circles/sync';
+import { whenLabel } from '../../src/circles/time';
 import { reciterById } from '../../src/data/reciters';
 import { alarmBeforeFajr, clock, minutesBeforeFajr } from '../../src/prayer/fajr';
 import { refreshPlace, useNextFajr, usePlace } from '../../src/prayer/place';
@@ -75,6 +77,7 @@ export default function Alarm() {
       const t = p ? alarmBeforeFajr(p, 60) : { hour: 3, minute: 30 };
       useAlarm.getState().set({ hour: t.hour, minute: t.minute });
     }
+    keepMyOwn();
     useAlarm.getState().set({ enabled: on });
     await reschedule(on);
   };
@@ -127,7 +130,7 @@ export default function Alarm() {
             </Txt>
           </Pressable>
           <Txt v="small" color={c.muted} style={{ marginTop: 2, fontFamily: F.regular, fontSize: 12 }}>
-            {before !== null && fajr ? `${before} minutes before Fajr · ${fajr.label}` : 'Every night'}
+            {alarm.circle ? `With ${alarm.circle.name} · ${whenLabel(alarm.circle)}` : before !== null && fajr ? `${before} minutes before Fajr · ${fajr.label}` : 'Every night'}
             {place?.source === 'timezone' ? ' · approximate' : ''}
           </Txt>
           {note && (
@@ -186,6 +189,7 @@ export default function Alarm() {
           onClose={() => setEditing(false)}
           onSave={(h, m) => {
             setEditing(false);
+            keepMyOwn();
             useAlarm.getState().set({ hour: h, minute: m });
             void reschedule(alarm.enabled);
           }}

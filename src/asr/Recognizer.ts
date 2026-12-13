@@ -5,6 +5,8 @@
 import type { AyahText } from '../engine/tracker';
 export type { AyahText };
 export type RecognizerResult = {
+  /** The same words fit another surah's opening too: not to be followed yet. */
+  ambiguous?: boolean;
   surah: number;
   ayah: number;
   /** Last ayah when the window spans several ayahs, else null. */

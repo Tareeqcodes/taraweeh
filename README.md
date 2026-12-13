@@ -38,23 +38,27 @@ It rests during ruku and sujud, and follows you when you move on to another sura
 **Through the night**
 - See how much of the night is left, and when its last third begins.
 - A few words of encouragement when you finish.
+- Journey: a month of nights, the ones you prayed lit up. In Ramadan it counts your nights and marks the odd nights of the last ten.
+- Choose a goal, such as Juz ’Amma or the whole Quran, and carry on where you stopped.
 - Look back on past nights, and revise the ayahs you needed help with.
 
 **Together**
 - A world map where countries glow when people are praying at the same time as you.
 - Joining is optional. Only your country is shown, never your name or where you are.
+- Private circles, by invitation only: name one yourself, share one alarm, and see how many are up, never who.
+- Wake the others: one gentle nudge a night, only to those who allow it.
 
 ## Privacy
 
 - **Your recitation stays on your phone.** It is never recorded to a file, uploaded or shared.
-- **No account is needed to pray.** Signing in is only for being counted on the Together map.
+- **No account is needed to pray.** Signing in is only for the Together map and circles.
 - **You can delete your account** at any time in Settings.
 
 Read the full [privacy policy](https://tahajjudbuddy.fun/privacy) and [terms](https://tahajjudbuddy.fun/terms).
 
 ## Good to know
 
-- The first time, the app downloads about 110 MB so it can listen without the internet. Wi-Fi is best.
+- The first time, the app downloads about 104 MB so it can listen without the internet. Wi-Fi is best.
 - After that, prayer works offline with any surah already saved on your phone.
 - Tahajjud Buddy is a helper for your memorisation. It doesn't replace a teacher, and it doesn't judge your tajweed.
 

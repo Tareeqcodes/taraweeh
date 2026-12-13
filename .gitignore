@@ -51,3 +51,12 @@ recordings/
 /docs/
 /CLAUDE.md
 /Tahajjud Prompter*.docx
+
+# Firebase's private key for sending notifications: goes to Expo, never in the project
+*firebase-adminsdk*.json
+/service-account*.json
+
+# Supabase CLI leftovers and AI tool settings: only useful on this Mac
+/supabase/.temp/
+/.claude/
+/AGENTS.md

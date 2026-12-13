@@ -55,6 +55,29 @@ export type TrackOptions = {
 
 export const TRACK_DEFAULTS: TrackOptions = { minMatched: 6, minQuality: 0.65, tailSlack: 3, minExplained: 0.5, minWholeWords: 2 };
 
+/** More letters than the basmalah shares with Al-Fatiha 2 and 3 ("لله", "الرحمن الرحيم"). */
+const PAST_BASMALAH = 18;
+
+/**
+ * Is this Al-Fatiha? `fatiha` is its ayahs 2 to 7. A match that ends at
+ * "ar-rahman ar-rahim" needs more than those words: a misheard basmalah has them too.
+ */
+export function trackFatiha(heard: string, fatiha: AyahText[]): TrackResult | null {
+  const r = trackInRegion(heard, fatiha);
+  return r && (r.ayah !== 3 || r.matched > PAST_BASMALAH) ? r : null;
+}
+
+/**
+ * Do these words fit another surah's opening about as well as the one found?
+ * Many surahs open alike ("tabaraka alladhi", "al-hamdu lillah", "sabbaha
+ * lillah"). `openings` is the first ayahs of every surah.
+ */
+export function fitsAnotherOpening(heard: string, surah: number, openings: AyahText[][]): boolean {
+  const own = trackInRegion(heard, openings.find((o) => o[0]?.surah === surah) ?? []);
+  if (!own) return true; // it doesn't even fit the one found
+  return openings.some((o) => o[0]?.surah !== surah && (trackInRegion(heard, o)?.matched ?? 0) >= own.matched - 2);
+}
+
 const MATCH = 2;
 const MISMATCH = -1;
 const GAP = -1;

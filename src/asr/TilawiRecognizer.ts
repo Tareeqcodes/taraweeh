@@ -13,6 +13,7 @@ import {
   type AsrSession,
   type SessionRunner,
 } from '@tilawi/quran-asr';
+import { withoutBasmalah } from '../engine/basmalah';
 import { words } from '../engine/normalize';
 import { downloadModelAssets, modelAssetsReady, modelFile, readJsonAsset } from './modelAssets';
 import type { AyahText, Heard, RecognizeOptions, Recognizer, RecognizerResult } from './Recognizer';
@@ -105,7 +106,7 @@ export class TilawiRecognizer implements Recognizer {
 
   ayahText(surah: number, ayah: number): AyahText | null {
     const v = this.session?.db.getVerse(surah, ayah);
-    const words = v?.phoneme_words ?? [];
+    const words = withoutBasmalah(surah, ayah, v?.phoneme_words ?? []);
     return words.length ? { surah, ayah, words } : null;
   }
 

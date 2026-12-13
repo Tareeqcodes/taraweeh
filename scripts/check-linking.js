@@ -16,7 +16,7 @@ const run = (command, platform) =>
 
 /** React Native libraries, then Expo modules. */
 const REACT_NATIVE = ['onnxruntime-react-native', '@react-native-async-storage/async-storage', 'react-native-svg'];
-const EXPO = ['@siteed/audio-studio', 'expo-audio', 'expo-file-system', 'react-native-alarm-scheduler', 'expo-notifications'];
+const EXPO = ['@siteed/audio-studio', 'expo-audio', 'expo-file-system', 'expo-network', 'expo-secure-store', 'react-native-alarm-scheduler', 'expo-notifications'];
 
 const missing = [];
 for (const platform of ['android', 'ios']) {

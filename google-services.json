@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "312048405615",
+    "project_id": "tahajjud-buddy-30bb1",
+    "storage_bucket": "tahajjud-buddy-30bb1.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:312048405615:android:2e518d5dd96a7964d1519a",
+        "android_client_info": {
+          "package_name": "com.tahajjudbuddy.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA5r7OAz494RoN_wtcvvHjQaxF-gB6l-_4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

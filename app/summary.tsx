@@ -6,11 +6,10 @@
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
 import { encouragement, nightOfTime } from '../src/store/encouragement';
 import { hintCount } from '../src/store/history';
 import { useSessions } from '../src/store/sessions';
-import { Button, Screen, Txt } from '../src/ui/components';
+import { Button, Crescent, Screen, Txt } from '../src/ui/components';
 import { F } from '../src/ui/tokens';
 import { usePalette } from '../src/ui/useTheme';
 
@@ -31,9 +30,7 @@ export default function Summary() {
   return (
     <Screen>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 24 }}>
-        <Svg width={105} height={110} viewBox="0 0 105 110" accessible={false}>
-          <Path d="M55 0A55 55 0 1 0 104.4 79A47 47 0 0 1 55 0Z" fill={c.amber} />
-        </Svg>
+        <Crescent width={105} />
         <Txt v="heading" center style={{ marginTop: 44, fontFamily: F.extrabold, fontSize: 36, lineHeight: 42, letterSpacing: -1.2 }} accessibilityRole="header">
           {title}
         </Txt>

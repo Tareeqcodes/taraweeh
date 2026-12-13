@@ -18,11 +18,11 @@ import { getRecognizer } from '../src/asr';
 import { configurePrayerAudioMode } from '../src/audio/HintPlayer';
 import { allowListening } from '../src/audio/permissions';
 import { useMicStream } from '../src/audio/useMicStream';
+import { iAmUp } from '../src/circles/sync';
 import { ayahAudioFile, cacheSurahAudio } from '../src/data/AudioCache';
 import { enforceAudioCap, touchAudio } from '../src/data/audioCap';
-import { loadSurah, surahTextSync, tanzilVerses } from '../src/data/QuranStore';
-import { ayahCountOf, nextSurahs, prefetchNextSurahs } from '../src/data/prefetch';
-import type { Ayah } from '../src/types';
+import { loadQuranText, surahText } from '../src/data/QuranStore';
+import { ayahCountOf, prefetchNextSurahs } from '../src/data/prefetch';
 import { PrayerController, type ControllerStatus } from '../src/engine/PrayerController';
 import { useSessions } from '../src/store/sessions';
 import { useSettings } from '../src/store/settings';
@@ -86,15 +86,11 @@ export default function Prayer() {
           // brightness is best-effort
         }
         await configurePrayerAudioMode();
-        const ayahs = surah > 0 ? await loadSurah(surah) : [];
         const recognizer = getRecognizer();
         await recognizer.load();
-        // Every surah's text ships with the speech model, so recitation can go
-        // anywhere, offline. The chosen surah and the next ones use the cached
-        // (Quran Foundation) text when there is one.
-        await tanzilVerses().catch(() => {});
-        const texts = new Map<number, Ayah[]>(surah > 0 ? [[surah, ayahs]] : []);
-        await Promise.all((surah > 0 ? nextSurahs(surah) : []).map((s) => loadSurah(s).then((a) => texts.set(s, a), () => {})));
+        // Every surah's text comes with the speech model, so recitation can go anywhere, offline.
+        await loadQuranText();
+        const ayahs = surahText(surah) ?? [];
         if (cancelled) return;
 
         const c = new PrayerController({
@@ -103,7 +99,7 @@ export default function Prayer() {
           ayahs,
           settings,
           recognizer,
-          textFor: (s) => texts.get(s) ?? surahTextSync(s),
+          textFor: surahText,
           surahAyahCount: ayahCountOf,
           canHint: (s, a) => ayahAudioFile(settings.reciter, s, a).exists,
           onStatus: (s) => {
@@ -128,6 +124,7 @@ export default function Prayer() {
         });
         ctrl.current = c;
         c.start();
+        iAmUp();
         // Developer test mode: feed a recording instead of the microphone, in real time.
         if (__DEV__ && params.testFile) {
           stopFeed = feedTestFile(params.testFile, (pcm) => c.pushChunk(pcm));

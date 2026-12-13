@@ -36,19 +36,32 @@ function everyAyahUrl(reciter: number, surah: number, ayah: number) {
 /** Files being downloaded right now, so two callers never write the same file at once. */
 const inflight = new Map<string, Promise<boolean>>();
 
-/** Download one file from the first source that works (to a temporary file, moved into place on success). */
+/**
+ * Download one file from the first source that works. It arrives under another
+ * name and gets its own only once it is whole: on Android a lost connection
+ * leaves half a file behind, and half an ayah must never be played as a hint.
+ */
 function downloadOnce(dest: File, urls: string[]): Promise<boolean> {
   const running = inflight.get(dest.uri);
   if (running) return running;
   const p = (async () => {
+    const part = new File(dest.parentDirectory, `${dest.name}.part`);
     for (const url of urls) {
       try {
+        if (part.exists) part.delete();
+        await File.downloadFileAsync(url, part);
+        if (!ok(part)) continue;
         if (dest.exists) dest.delete();
-        await File.downloadFileAsync(url, dest);
-        if (ok(dest)) return true;
+        await part.move(dest);
+        return true;
       } catch {
         // try the next source
       }
+    }
+    try {
+      if (part.exists) part.delete();
+    } catch {
+      // replaced by the next try
     }
     return false;
   })().finally(() => inflight.delete(dest.uri));

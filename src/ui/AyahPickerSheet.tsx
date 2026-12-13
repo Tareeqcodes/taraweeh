@@ -14,6 +14,7 @@ export function AyahPickerSheet({
   value,
   onChange,
   title = 'Start from ayah',
+  item = 'Ayah',
 }: {
   visible: boolean;
   onClose: () => void;
@@ -21,6 +22,8 @@ export function AyahPickerSheet({
   value: number;
   onChange: (ayah: number) => void;
   title?: string;
+  /** What each number is, for screen readers. */
+  item?: string;
 }) {
   const c = usePalette();
   const { width, height } = useWindowDimensions();
@@ -40,7 +43,7 @@ export function AyahPickerSheet({
                   onClose();
                 }}
                 accessibilityRole="radio"
-                accessibilityLabel={`Ayah ${n}`}
+                accessibilityLabel={`${item} ${n}`}
                 accessibilityState={{ selected: on }}
                 style={({ pressed }) => ({
                   width: cell,

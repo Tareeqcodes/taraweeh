@@ -33,6 +33,7 @@ const ICONS = {
   moon: { shapes: [p('M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z')], filled: true },
   moonOutline: { shapes: [p('M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z')], stroke: 2 },
   sun: { shapes: [{ t: 'circle', cx: 12, cy: 12, r: 4 }, p('M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4')], stroke: 2 },
+  path: { shapes: [{ t: 'circle', cx: 6, cy: 18, r: 2 }, { t: 'circle', cx: 18, cy: 6, r: 2 }, p('M8 18h6a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h6')], stroke: 2 },
   globe: { shapes: [{ t: 'circle', cx: 12, cy: 12, r: 9 }, p('M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18')], stroke: 2 },
   calendar: { shapes: [{ t: 'rect', x: 4, y: 5, w: 16, h: 15, rx: 3 }, p('M8 3v4M16 3v4M4 10h16')], stroke: 2 },
   revise: { shapes: [p('M3 12a9 9 0 1 0 3-6.7L3 8'), p('M3 3v5h5')], stroke: 2 },

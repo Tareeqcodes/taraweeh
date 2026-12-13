@@ -16,7 +16,7 @@ type Props = Omit<PressableProps, 'style' | 'children'> & {
 
 /**
  * Pill buttons from the design: 58 pt tall, fully rounded.
- * primary = ink fill ("Get started"), amber = amber fill ("Make dua"),
+ * primary = ink fill ("Get started"), amber = amber fill ("Continue with Google"),
  * secondary = quiet chip fill, ghost = text only ("I've used it before").
  */
 export function Button({ label, kind = 'primary', icon, loading, disabled, style, ...rest }: Props) {

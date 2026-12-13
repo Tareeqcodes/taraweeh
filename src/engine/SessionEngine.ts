@@ -30,9 +30,18 @@ const SEARCH_AHEAD = 3;
  * far from the chosen ayah) is followed only when a later window agrees: this
  * close to it, within this long.
  */
+/** Where a surah counts as just beginning. */
+export const OPENING_AYAHS = 3;
 const PROVISIONAL_BACK = 1;
 const PROVISIONAL_AHEAD = 4;
 const PROVISIONAL_MS = 20000;
+/**
+ * A later window only confirms a tentative place if it brings something new:
+ * a later ayah, this many more words, or audio that doesn't overlap the first
+ * window (a window holds 8 s). The same words heard twice prove nothing.
+ */
+const SEPARATE_WINDOWS_MS = 8500;
+const NEW_WORDS = 3;
 
 export type EngineConfig = {
   /** The chosen surah, or ANY_SURAH (0) to find it from the recitation. */
@@ -133,7 +142,7 @@ export class SessionEngine {
    * Where the whole-Quran search placed the user, somewhere unexpected: not
    * followed (and no hint) until a later window agrees.
    */
-  private provisional: { surah: number; ayah: number; t: number } | null = null;
+  private provisional: { surah: number; ayah: number; t: number; word: number | null } | null = null;
   private placedOnce = false;
 
   constructor(cfg: Partial<EngineConfig> & Pick<EngineConfig, 'surah' | 'startAyah' | 'ayahCount' | 'ayahWords' | 'coverage'>, cb: EngineCallbacks = {}) {
@@ -188,7 +197,7 @@ export class SessionEngine {
       const ahead = Math.max(anchor, this.hintedAyah ?? 0);
       for (let a = Math.max(1, anchor - 1); a <= Math.min(n, ahead + 3); a++) out.push({ surah: this.surahNow, ayah: a });
       const next = this.surahNow + 1;
-      if (ahead + 3 > n && next <= 114 && this.count(next) > 0) {
+      if (ahead + 3 > n && next <= 114 && this.surahNow !== FATIHA_SURAH && this.count(next) > 0) {
         for (let a = 1; a <= Math.min(2, this.count(next)); a++) out.push({ surah: next, ayah: a });
       }
     }
@@ -201,6 +210,20 @@ export class SessionEngine {
       }
     }
     return out;
+  }
+
+  /**
+   * No surah begun yet in this rak'ah: Al-Fatiha comes next, or is being
+   * recited, or has just ended. Its "al-hamdu lillah" opens or sits inside many
+   * other ayahs, so here it gets the first say (see PrayerController).
+   */
+  get beforeSurah(): boolean {
+    return this.surahNow !== FATIHA_SURAH && !this.recitedSinceFatiha;
+  }
+
+  /** Is this place only a guess so far: where the search put the user, waiting for a later window to agree? */
+  isGuess(t: number, surah: number, ayah: number): boolean {
+    return this.nearProvisional(t, surah, ayah) && !(surah === this.surahNow && this.isExpected(ayah));
   }
 
   /** The ayah the user is expected to recite next (for the status line). */
@@ -274,6 +297,7 @@ export class SessionEngine {
     if (this.state === 'ENDED') return;
     this.session.endedAt = Date.now();
     this.session.rakahs = this.rakahCount;
+    this.settleSurah();
     if (this.confirmedAyah !== null) {
       this.session.lastConfirmedAyah = this.confirmedAyah;
       this.session.lastSurah = this.surahNow;
@@ -281,6 +305,25 @@ export class SessionEngine {
     this.setState('ENDED');
     void t;
     this.cb.onEnd?.(this.session);
+  }
+
+  /**
+   * The night is remembered by the surah that was recited most, not simply the
+   * first one heard (a single mistaken window must not name the whole night).
+   */
+  private settleSurah() {
+    const ayahs = new Map<number, Set<number>>();
+    for (const e of this.session.events) {
+      if (e.kind === 'confirmed') ayahs.set(e.surah, (ayahs.get(e.surah) ?? new Set<number>()).add(e.ayah));
+    }
+    const most = Math.max(0, ...[...ayahs.values()].map((x) => x.size));
+    if (most === 0 || ayahs.get(this.session.surah)?.size === most) return;
+    for (const [surah, set] of ayahs) {
+      if (set.size !== most) continue;
+      this.session.surah = surah;
+      this.session.startAyah = Math.min(...set);
+      return;
+    }
   }
 
   onSpeaking(t: number) {
@@ -360,13 +403,15 @@ export class SessionEngine {
 
     // Word-level placement from the tracker: the most precise signal there is.
     if (track && !isFatiha) {
-      if (this.agreesWithProvisional(t, track.surah, track.ayah)) {
+      if (this.agreesWithProvisional(t, track.surah, track.ayah, track.wordIndex)) {
         // A later window fits where the search placed them: follow it now.
         if (track.surah !== this.surahNow || this.confirmedAyah === null) this.switchSurah(track.surah, track.ayah);
       } else if (track.surah !== this.surahNow) {
         // The region only reaches into the next surah near the end of this one.
         if (!this.mayStartSurah(track.surah, track.ayah)) return;
         this.switchSurah(track.surah);
+      } else if (this.isGuess(t, track.surah, track.ayah)) {
+        return; // the tentative place, in this same surah, with nothing new heard yet
       }
       this.provisional = null;
       this.unmatchedSpeechMs = 0;
@@ -405,23 +450,21 @@ export class SessionEngine {
     }
 
     const ayah = result.ayahEnd ?? result.ayah;
-    const anchor = this.confirmedAyah ?? this.startAyahNow;
-    // Hints we played moved the user on, so "ahead" counts from the last one.
-    const ahead = Math.max(anchor, this.hintedAyah ?? 0);
-    const expected = result.surah === this.surahNow && ayah >= anchor - SEARCH_BACK && ayah <= ahead + SEARCH_AHEAD;
+    const expected = result.surah === this.surahNow && this.isExpected(ayah);
 
     if (!expected) {
-      if (this.agreesWithProvisional(t, result.surah, ayah)) {
+      if (!result.ambiguous && this.agreesWithProvisional(t, result.surah, ayah)) {
         // Two windows agree on the same unexpected place: the user really is there.
         this.switchSurah(result.surah, ayah);
-      } else if (result.surah !== this.surahNow && this.mayStartSurah(result.surah, ayah)) {
+      } else if (!result.ambiguous && result.surah !== this.surahNow && this.mayStartSurah(result.surah, ayah)) {
         // Another surah's opening, where a new surah can begin.
         this.switchSurah(result.surah);
       } else if (this.mayStartAnywhere()) {
         // Start of a rak'ah's recitation, or after finishing a surah: the user
         // may begin anywhere (another surah, or another ayah than the chosen
         // one). Hold it until a later window agrees; nothing plays meanwhile.
-        this.provisional = { surah: result.surah, ayah, t };
+        // The same place again keeps the first sighting, so the wait isn't restarted.
+        if (!this.nearProvisional(t, result.surah, ayah)) this.provisional = { surah: result.surah, ayah, t, word: null };
         this.unmatchedSpeechMs = 0;
         this.lastRecognitionMatched = true;
         if (this.state === 'PAUSED' || this.state === 'FATIHA' || this.state === 'GET_READY') {
@@ -493,7 +536,10 @@ export class SessionEngine {
       this.chainStartAyah = null;
     }
 
-    this.log({ t, kind: 'confirmed', surah: this.surahNow, ayah, coverage: round2(this.coverage) });
+    // One entry per ayah, not one per look: there is a look every second, and an hour of those is too much to keep.
+    const last = this.session.events.at(-1);
+    if (last?.kind === 'confirmed' && last.surah === this.surahNow && last.ayah === ayah) last.coverage = round2(this.coverage);
+    else this.log({ t, kind: 'confirmed', surah: this.surahNow, ayah, coverage: round2(this.coverage) });
   }
 
   /** A few ayahs contain "الله أكبر" (e.g. 29:45); do not pause on those. */
@@ -563,7 +609,7 @@ export class SessionEngine {
    * includes the very start of the prayer).
    */
   private mayStartSurah(surah: number, ayah: number): boolean {
-    if (surah === FATIHA_SURAH || ayah > 3 || this.count(surah) === 0) return false;
+    if (surah === FATIHA_SURAH || ayah > OPENING_AYAHS || this.count(surah) === 0) return false;
     return this.mayStartAnywhere();
   }
 
@@ -577,15 +623,35 @@ export class SessionEngine {
     return finishedHere || !this.recitedSinceFatiha;
   }
 
+  /** Is this ayah of the current surah around where the user should be? */
+  private isExpected(ayah: number): boolean {
+    const anchor = this.confirmedAyah ?? this.startAyahNow;
+    // Hints we played moved the user on, so "ahead" counts from the last one.
+    const ahead = Math.max(anchor, this.hintedAyah ?? 0);
+    return ayah >= anchor - SEARCH_BACK && ayah <= ahead + SEARCH_AHEAD;
+  }
+
   /** Does a later window place the user where the search tentatively did? */
-  private agreesWithProvisional(t: number, surah: number, ayah: number): boolean {
+  private agreesWithProvisional(t: number, surah: number, ayah: number, word: number | null = null): boolean {
+    const p = this.provisional;
+    if (!p || !this.nearProvisional(t, surah, ayah) || t <= p.t) return false;
+    if (ayah > p.ayah || t - p.t >= SEPARATE_WINDOWS_MS) return true;
+    if (ayah === p.ayah && word !== null) {
+      if (p.word === null) p.word = word;
+      else if (word >= p.word + NEW_WORDS) return true;
+    }
+    return false;
+  }
+
+  /** Is this the tentative place (or just around it), seen recently enough to count? */
+  private nearProvisional(t: number, surah: number, ayah: number): boolean {
     const p = this.provisional;
     if (!p) return false;
     if (t - p.t > PROVISIONAL_MS) {
       this.provisional = null;
       return false;
     }
-    return t > p.t && surah === p.surah && ayah >= p.ayah - PROVISIONAL_BACK && ayah <= p.ayah + PROVISIONAL_AHEAD;
+    return surah === p.surah && ayah >= p.ayah - PROVISIONAL_BACK && ayah <= p.ayah + PROVISIONAL_AHEAD;
   }
 
   private switchSurah(surah: number, startAyah = 1) {

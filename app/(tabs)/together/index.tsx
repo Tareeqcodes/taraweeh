@@ -1,21 +1,25 @@
 /**
  * Together: how many people are praying tahajjud right now, the countries
- * they are in glowing on a world map, and whether you join in. Always dark,
- * like prayer. Looking needs no account; being counted asks for Google sign-in.
+ * they are in glowing on a world map, your private circles under it, and
+ * whether you join in. Always dark, like prayer. Looking needs no account; being counted asks for Google sign-in.
  */
-import { useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useAuth } from '../../src/auth/useAuth';
-import { surahInfo } from '../../src/data/surahs';
-import { useSettings } from '../../src/store/settings';
-import { groupDigits, hereFromTimeZone, leavePresence, type CountryNow } from '../../src/together/api';
-import { usePrayingNow } from '../../src/together/usePrayingNow';
-import { Button, Toggle, Txt } from '../../src/ui/components';
-import { SignInSheet } from '../../src/ui/SignInSheet';
-import { F, GUTTER, night } from '../../src/ui/tokens';
-import { PaletteOverride } from '../../src/ui/useTheme';
-import { WorldMap } from '../../src/ui/WorldMap';
+import { useAuth } from '../../../src/auth/useAuth';
+import type { Circle } from '../../../src/circles/api';
+import { useCircles } from '../../../src/circles/store';
+import { refreshCircles } from '../../../src/circles/sync';
+import { surahInfo } from '../../../src/data/surahs';
+import { useSettings } from '../../../src/store/settings';
+import { groupDigits, hereFromTimeZone, leavePresence, type CountryNow } from '../../../src/together/api';
+import { usePrayingNow } from '../../../src/together/usePrayingNow';
+import { Button, ListRow, Toggle, Txt } from '../../../src/ui/components';
+import { SignInSheet } from '../../../src/ui/SignInSheet';
+import { F, GUTTER, night } from '../../../src/ui/tokens';
+import { PaletteOverride } from '../../../src/ui/useTheme';
+import { WorldMap } from '../../../src/ui/WorldMap';
 
 const c = night;
 const TOP_COUNTRIES = 5;
@@ -65,6 +69,7 @@ function TogetherScreen() {
           />
         </View>
         <Legend />
+        <Circles />
 
         {failed ? (
           <View style={{ marginTop: 22, paddingHorizontal: GUTTER, alignItems: 'center', gap: 6 }}>
@@ -107,6 +112,32 @@ function TogetherScreen() {
       />
     </View>
   );
+}
+
+/** The user's private circles, and the two ways into one. */
+function Circles() {
+  const circles = useCircles((x) => x.circles);
+  useFocusEffect(useCallback(() => void refreshCircles(), []));
+  return (
+    <View style={{ marginTop: 22, marginHorizontal: GUTTER }}>
+      <Txt v="label" color={c.muted} style={{ marginBottom: 6 }} accessibilityRole="header">
+        Your circles
+      </Txt>
+      {circles.map((x, i) => (
+        <ListRow key={x.id} first={i === 0} title={x.name} subtitle={tonightLine(x)} onPress={() => router.push({ pathname: '/together/[id]', params: { id: x.id } })} chevron />
+      ))}
+      <ListRow first={circles.length === 0} title="Make a circle" subtitle={circles.length === 0 ? 'Wake for tahajjud with people you know' : undefined} onPress={() => router.push('/circle/new')} chevron />
+      <ListRow title="Join with a code" onPress={() => router.push('/circle/join')} chevron />
+    </View>
+  );
+}
+
+function tonightLine(x: Circle): string {
+  if (!x.approved) return 'Waiting to be let in';
+  if (x.waiting > 0) return `${x.waiting} asking to join`;
+  if (x.members < 2) return 'Just you, for now';
+  if (x.up === null) return x.someoneUp ? 'Someone is up' : `${x.members} people`;
+  return x.up > 0 ? `${x.up} of ${x.members} up tonight` : `${x.members} people`;
 }
 
 function Headline({ countries, failed, total }: { countries: CountryNow[] | null; failed: boolean; total: number }) {

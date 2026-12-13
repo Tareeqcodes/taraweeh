@@ -27,29 +27,6 @@ async function qfGet<T>(path: string, query: Record<string, string | number> = {
 
 type Paged = { pagination?: { total_pages?: number; next_page?: number | null } };
 
-export type QfVerse = {
-  verse_key: string;
-  verse_number: number;
-  text_uthmani?: string;
-  text_imlaei_simple?: string;
-  text_uthmani_simple?: string;
-};
-
-export async function fetchVersesByChapter(chapter: number): Promise<QfVerse[]> {
-  const out: QfVerse[] = [];
-  for (let page = 1; ; page++) {
-    const r = await qfGet<{ verses: QfVerse[] } & Paged>(`/verses/by_chapter/${chapter}`, {
-      fields: 'text_uthmani,text_imlaei_simple',
-      per_page: 50,
-      page,
-    });
-    out.push(...r.verses);
-    const total = r.pagination?.total_pages ?? 1;
-    if (page >= total) break;
-  }
-  return out;
-}
-
 export type QfAudioFile = { verse_key: string; url: string };
 
 export async function fetchRecitationByChapter(recitationId: number, chapter: number): Promise<QfAudioFile[]> {

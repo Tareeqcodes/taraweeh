@@ -14,6 +14,7 @@ import { cacheAyahAudio } from '../data/AudioCache';
 import { useSettings } from '../store/settings';
 import { getAlarmScheduler } from '../ui/optionalNative';
 import { BACKUP_ALARM_ID, backupIsRinging, backupPermission, cancelBackup, scheduleBackup, snoozeBackup } from './backup';
+import { justRang } from './rang';
 import { useAlarm, WAKE_AYAH } from './store';
 
 export type AlarmStatus =
@@ -118,7 +119,13 @@ export async function applyAlarm({ ask = false }: { ask?: boolean } = {}): Promi
     useAlarm.getState().set({ nativeId: null });
   }
   if (Platform.OS === 'ios') await cancelBackup().catch(() => {});
-  if (!alarm.enabled || alarm.hour === null || alarm.minute === null) return alarmStatus();
+  if (!alarm.enabled || alarm.hour === null || alarm.minute === null) {
+    if (alarm.snooze) {
+      await A.cancelAlarmAsync(alarm.snooze.id).catch(() => false);
+      useAlarm.getState().set({ snooze: null });
+    }
+    return alarmStatus();
+  }
 
   const status = ask ? await requestAlarmPermission() : await alarmStatus();
   if (status === 'backup') {
@@ -132,43 +139,55 @@ export async function applyAlarm({ ask = false }: { ask?: boolean } = {}): Promi
   }
   if (status !== 'ok' && status !== 'needsFullScreen' && status !== 'needsNotifications') return status;
 
-  // The recitation the app suggests, in the user's reciter's voice. Without it: the default alarm sound.
-  const reciter = useSettings.getState().reciter;
-  const sound = alarm.recitation ? await cacheAyahAudio(reciter, WAKE_AYAH.surah, WAKE_AYAH.ayah) : null;
-
   try {
-    const scheduled = await A.scheduleAlarmAsync({
-      id: uuid(),
-      hour: alarm.hour,
-      minute: alarm.minute,
-      weekdays: [1, 2, 3, 4, 5, 6, 7],
-      title: 'Tahajjud',
-      ...(sound ? { soundUri: sound.uri } : {}),
-      ios: {
-        alertTitle: 'Time for tahajjud',
-        stopButtonTitle: 'I’m awake',
-        // "I'm awake" opens the app: the wudu moment, then prayer.
-        stopIntentBehavior: 'openApp',
-        secondaryButtonBehavior: 'none',
-        metadata: { route: 'alarm-ring' },
-      },
-      android: {
-        alertTitle: 'Time for tahajjud',
-        alertBody: 'The night is still. Rise gently.',
-        // Our own full-screen alarm over the lock screen; it rings until "I'm awake".
-        alertActionMode: 'openAppOnly',
-        fullScreenTarget: 'app',
-        launchUri: 'tahajjud://alarm-ring',
-        maxRingDurationSeconds: 300,
-        stopIntentBehavior: 'recordOnly',
-      },
-    });
-    useAlarm.getState().set({ nativeId: scheduled.id, reciter: sound ? reciter : null });
+    const { input, reciter } = await alarmInput(alarm.hour, alarm.minute);
+    const scheduled = await A.scheduleAlarmAsync({ ...input, weekdays: [1, 2, 3, 4, 5, 6, 7] });
+    useAlarm.getState().set({ nativeId: scheduled.id, reciter, setAt: Date.now() });
     return status;
   } catch (e) {
     if (__DEV__) console.warn('[alarm] schedule failed', e);
     return 'unsupported';
   }
+}
+
+/** The alarm as the phone needs it: its words, its sound and what its buttons do. */
+async function alarmInput(hour: number, minute: number) {
+  const { circle, recitation } = useAlarm.getState();
+  // The recitation the app suggests, in the user's reciter's voice. Without it: the default alarm sound.
+  const reciter = useSettings.getState().reciter;
+  const sound = recitation ? await cacheAyahAudio(reciter, WAKE_AYAH.surah, WAKE_AYAH.ayah) : null;
+  const alertTitle = circle ? `${circle.name} · Time for tahajjud` : 'Time for tahajjud';
+  const input = {
+    id: uuid(),
+    hour,
+    minute,
+    title: 'Tahajjud',
+    ...(sound ? { soundUri: sound.uri } : {}),
+    ios: {
+      alertTitle,
+      stopButtonTitle: 'I’m awake',
+      // "I'm awake" opens the app: the wudu moment, then prayer.
+      stopIntentBehavior: 'openApp' as const,
+      secondaryButtonBehavior: 'none' as const,
+      metadata: { route: 'alarm-ring' },
+    },
+    android: {
+      alertTitle,
+      alertBody: 'The night is still. Rise gently.',
+      // Our own full-screen alarm over the lock screen; it rings until "I'm awake".
+      alertActionMode: 'openAppOnly' as const,
+      fullScreenTarget: 'app' as const,
+      launchUri: 'tahajjud://alarm-ring',
+      maxRingDurationSeconds: 300,
+      stopIntentBehavior: 'recordOnly' as const,
+    },
+  };
+  return { input, reciter: sound ? reciter : null };
+}
+
+/** A real alarm is ringing right now: re-creating it would silence it. */
+export async function alarmIsRinging(): Promise<boolean> {
+  return (await getAlarmScheduler()?.getCurrentAlarmContextAsync().catch(() => null))?.state === 'alerting';
 }
 
 /**
@@ -178,19 +197,17 @@ export async function applyAlarm({ ask = false }: { ask?: boolean } = {}): Promi
  */
 export async function refreshAlarm({ launch }: { launch: boolean }): Promise<void> {
   const A = getAlarmScheduler();
-  const { enabled, nativeId, recitation, reciter } = useAlarm.getState();
+  const { enabled, nativeId, recitation, reciter, setAt } = useAlarm.getState();
   if (!A || !enabled) return;
   if ((await alarmStatus()) === 'backup') {
     // The chime is the same for every reciter; launching tops up the coming nights.
     if (launch) await applyAlarm();
     return;
   }
-  const ringing = await A.getCurrentAlarmContextAsync().then(
-    (x) => x?.state === 'alerting',
-    () => false,
-  );
+  const ringing = await alarmIsRinging();
   const voiceChanged = recitation && reciter !== useSettings.getState().reciter;
-  if (!ringing && (!nativeId || voiceChanged)) await applyAlarm();
+  // (No setAt: scheduled by an earlier version, which didn't note when.)
+  if (!ringing && (!nativeId || setAt === null || voiceChanged)) await applyAlarm();
 }
 
 /** "I'm awake": stop the ringing (the nightly alarm stays set for tomorrow). */
@@ -201,6 +218,7 @@ export async function completeRinging(alarmId: string | null) {
     return;
   }
   const A = getAlarmScheduler();
+  useAlarm.getState().set({ answered: Date.now(), snooze: null });
   if (!A || !alarmId) return;
   await A.completeNativeAlarmAsync(alarmId).catch(() => {});
   await A.clearPendingNativeAlarmHandoffAsync().catch(() => {});
@@ -217,6 +235,20 @@ export async function snoozeRinging(alarmId: string | null): Promise<boolean> {
   }
   const A = getAlarmScheduler();
   if (!A || !alarmId) return false;
+  if (Platform.OS === 'ios') {
+    await completeRinging(alarmId);
+    // A one-time alarm: AlarmKit rings on the minute, so the sixth one is at least five away.
+    const at = new Date(Date.now() + 6 * 60_000);
+    at.setSeconds(0, 0);
+    try {
+      const { input } = await alarmInput(at.getHours(), at.getMinutes());
+      const { id } = await A.scheduleAlarmAsync(input);
+      useAlarm.getState().set({ snooze: { id, at: at.getTime() } });
+      return true;
+    } catch {
+      return false;
+    }
+  }
   try {
     const ctx = await A.getCurrentAlarmContextAsync();
     if (!ctx?.occurrenceId) return false;
@@ -245,7 +277,11 @@ export async function alarmThatOpenedApp(): Promise<string | null> {
     const handoff = await A.getPendingNativeAlarmHandoffAsync();
     if (handoff?.alarmId) return handoff.alarmId;
     const ctx = await A.getCurrentAlarmContextAsync();
-    return ctx && ctx.state === 'alerting' ? ctx.id : null;
+    if (ctx && ctx.state === 'alerting') return ctx.id;
+    // On iPhone, "I'm awake" opens the app but doesn't reliably say so (in release
+    // builds the alarm library's note about it is never written). The clock does.
+    const { nativeId, snooze } = useAlarm.getState();
+    return Platform.OS === 'ios' && justRang(useAlarm.getState()) !== null ? (snooze?.id ?? nativeId) : null;
   } catch {
     return null;
   }

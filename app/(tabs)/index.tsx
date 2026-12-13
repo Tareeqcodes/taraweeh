@@ -8,6 +8,9 @@ import { Redirect, router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, useWindowDimensions, View } from 'react-native';
 import { useAlarm } from '../../src/alarm/store';
+import { useModelDownload } from '../../src/asr/modelDownload';
+import { ramadanNight, askEid } from '../../src/journey/ramadan';
+import { useFirstFastQuestion, useJourney, useTonightNumber } from '../../src/journey/store';
 import { prefetchNextSurahs } from '../../src/data/prefetch';
 import { surahInfo, SURAHS } from '../../src/data/surahs';
 import { isSurahReady } from '../../src/data/usePrepareSurah';
@@ -16,7 +19,7 @@ import { useMinute, usePlace } from '../../src/prayer/place';
 import { continuePoint, useSessions } from '../../src/store/sessions';
 import { useSettings } from '../../src/store/settings';
 import { ANY_SURAH, useTonight } from '../../src/store/tonight';
-import { AppHeader, Icon, Screen, Txt } from '../../src/ui/components';
+import { AppHeader, Icon, Screen, TintButton, Txt } from '../../src/ui/components';
 import { arcHeight, NightArc } from '../../src/ui/NightArc';
 import { PrepareSheet } from '../../src/ui/PrepareSheet';
 import { F, R } from '../../src/ui/tokens';
@@ -33,6 +36,17 @@ export default function Prayer() {
   const sessions = useSessions((x) => x.sessions);
   const tonight = useTonight();
   const [preparing, setPreparing] = useState(false);
+  const model = useModelDownload();
+  // Until the one-time download is in, the button says how far it is (a tap opens the details).
+  const beginLabel =
+    !model.agreed || model.phase === 'ready' || model.phase === 'idle'
+      ? 'Begin prayer'
+      : model.phase === 'needsWifi'
+        ? 'Waiting for Wi-Fi'
+        : model.phase === 'offline'
+          ? 'Waiting for internet'
+          : `Getting ready ${Math.floor(model.progress * 100)}%`;
+  const gettingReady = beginLabel !== 'Begin prayer';
 
   // Tonight's pick; before any pick, where the user stopped last time, else any surah.
   const cont = continuePoint(sessions, ayahCountOf);
@@ -58,10 +72,15 @@ export default function Prayer() {
     router.push({ pathname: '/prayer', params: { surah, ayah: any ? 1 : ayah } });
   }, [surah, ayah, any]);
 
+  // The evening before Ramadan: ask when the first fast is (once; Journey keeps the question too).
+  const firstFast = useFirstFastQuestion() !== null;
+  useEffect(() => {
+    if (onboarded && firstFast) router.push('/ramadan');
+  }, [onboarded, firstFast]);
+
   if (!onboarded) return <Redirect href="/welcome" />;
 
   const begin = () => (isSurahReady(reciter, surah, ayahCount) ? startPrayer() : setPreparing(true));
-  const ink = c.scheme === 'dark' ? c.amber : '#8A4F0F'; // a deeper amber on the light wash, so it stays readable
 
   return (
     <Screen edges={['top']}>
@@ -97,29 +116,14 @@ export default function Prayer() {
       <View style={{ flex: 1 }} />
 
       {/* No solid yellow: an amber wash with an amber edge and amber text, so it still reads as the button. */}
-      <Pressable
+      <TintButton
+        height={60}
+        icon={gettingReady ? undefined : 'play'}
+        label={beginLabel}
         onPress={begin}
-        accessibilityRole="button"
-        accessibilityLabel={any ? 'Begin prayer: any surah' : `Begin prayer: ${info?.name} from ayah ${ayah}`}
-        style={({ pressed }) => ({
-          marginBottom: 18,
-          height: 60,
-          borderRadius: R.pill,
-          backgroundColor: c.amberSoft,
-          borderWidth: 1,
-          borderColor: c.scheme === 'dark' ? 'rgba(255,184,107,0.28)' : 'rgba(176,104,26,0.25)',
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 10,
-          opacity: pressed ? 0.75 : 1,
-        })}
-      >
-        <Icon name="play" size={15} color={ink} />
-        <Txt v="body" color={ink} style={{ fontFamily: F.extrabold, fontSize: 17 }}>
-          Begin prayer
-        </Txt>
-      </Pressable>
+        accessibilityLabel={gettingReady ? beginLabel : any ? 'Begin prayer: any surah' : `Begin prayer: ${info?.name} from ayah ${ayah}`}
+        style={{ marginBottom: 18, borderWidth: 1, borderColor: c.scheme === 'dark' ? 'rgba(255,184,107,0.28)' : 'rgba(176,104,26,0.25)' }}
+      />
 
       {preparing && <PrepareSheet surah={surah} ayahs={ayahCount} onClose={() => setPreparing(false)} onReady={startPrayer} />}
     </Screen>
@@ -132,6 +136,7 @@ function Night({ width }: { width: number }) {
   const place = usePlace();
   const now = useMinute();
   const alarm = useAlarm();
+  const ramadan = ramadanNight(useTonightNumber(), useJourney((x) => x.ramadans));
   if (!place) {
     return (
       <Txt v="body" color={c.muted} center style={{ marginTop: 60, fontFamily: F.regular, fontSize: 15 }}>
@@ -145,7 +150,8 @@ function Night({ width }: { width: number }) {
   const left = untilLabel(night.fajr.getTime() - now.getTime());
 
   let line: string;
-  if (now < night.maghrib) line = `The night begins at Maghrib · ${clock(night.maghrib)}.`;
+  if (ramadan && !askEid(ramadan)) line = `Night ${ramadan.n} of Ramadan`;
+  else if (now < night.maghrib) line = `The night begins at Maghrib · ${clock(night.maghrib)}.`;
   else if (now >= night.lastThird) line = 'The last third of the night has begun.';
   else if (ring && ring > now) line = `Your alarm is set for ${clock(ring)}.`;
   else line = `The last third begins at ${clock(night.lastThird)}.`;
