@@ -9,6 +9,7 @@
     "@react-native-async-storage/async-storage": "2.2.0",
     "@siteed/audio-studio": "^4.0.0",
     "@supabase/supabase-js": "^2.120.0",
+    "@tilawa/core": "2.5.1",
     "@tilawi/quran-asr": "^0.1.0",
     "adhan": "^4.4.6",
     "eslint-config-expo": "~58.0.4",

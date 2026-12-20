@@ -487,7 +487,7 @@ export class SessionEngine {
       this.log({ t, kind: this.state === 'GET_READY' ? 'begin' : 'resume' });
       this.setState('LISTENING');
     }
-    this.confirm(t, ayah, result.transcript || transcript);
+    this.confirm(t, ayah, result.transcript || transcript, result.coverage);
   }
 
   /** HintPlayer finished (or failed to) play the hint. */

@@ -11,12 +11,16 @@
  * Words heard at the end of a window also count as speech for the silence
  * clock, so soft recitation never gets a hint played over it.
  * While a hint plays, mic audio is dropped so the app never hears itself.
+ *
+ * A streaming recognizer (Tilawa, on trial) replaces steps 1-3: every chunk
+ * goes to it, and each look asks where it has placed the reciter (follow()).
  */
-import type { AyahText, Heard, Recognizer, RecognizerResult } from '../asr/Recognizer';
+import type { AyahText, Heard, PositionStream, Recognizer, RecognizerResult, StreamPlace } from '../asr/Recognizer';
 import { HintPlayer } from '../audio/HintPlayer';
 import { SilenceDetector, rmsDb } from '../audio/SilenceDetector';
 import type { Ayah, Session, Settings } from '../types';
 import { afterBasmalah, isOnlyBasmalah } from './basmalah';
+import { TAKBIR } from './normalize';
 import { FATIHA_SURAH, OPENING_AYAHS, SessionEngine, type EngineState } from './SessionEngine';
 import { fitsAnotherOpening, trackFatiha, trackInRegion, type TrackResult } from './tracker';
 
@@ -33,6 +37,24 @@ const MIN_SEARCH_LETTERS = 8;
 const HINT_TAIL_MS = 300;
 /** Show the "Taking a pause?" countdown only once a pause is clearly a pause. */
 const COUNTDOWN_AFTER_SILENCE_MS = 1000;
+/** A streaming recognizer has no inference to wait for: look this often while the user speaks. */
+const STREAM_LOOK_MS = 400;
+/**
+ * Speech this long with no new Quran word placed (adhkar, a takbir it missed)
+ * is not recitation: counted as unmatched, so silence after it pauses instead
+ * of hinting. Tilawa places a word as it begins, so a drawn-out last word runs
+ * on after it: 3.6 s in Alafasy's 67:2, longer through a room's echo. Spotting
+ * the takbir (asr/tilawa/phrases.ts) is the main guard; this is the backstop.
+ */
+const UNPLACED_SPEECH_MS = 6000;
+/**
+ * A streamed place right after the one before (this soon) carries on the
+ * recitation. Any other (the first, after a pause, after a hint) waits for a
+ * second one that follows on from it within PLACE_CONFIRM_MS: one word alone,
+ * after silence, can be the room (a cough, a voice) heard as "alladhi".
+ */
+const PLACE_CARRIES_ON_MS = 3000;
+const PLACE_CONFIRM_MS = 5000;
 
 export type ControllerStatus = {
   state: EngineState;
@@ -122,6 +144,11 @@ export class PrayerController {
   private stopped = false;
   private fatiha: AyahText[] | null = null;
   private opens: AyahText[][] | null = null;
+  private stream: PositionStream | null = null;
+  private unplacedSpeechMs = 0;
+  /** The last streamed place passed to the engine, and one still waiting for a second to agree. */
+  private placed: StreamPlace | null = null;
+  private pending: StreamPlace | null = null;
 
   constructor(opts: ControllerOptions) {
     this.opts = opts;
@@ -177,6 +204,7 @@ export class PrayerController {
 
   start() {
     this.t0 = Date.now();
+    this.stream = this.opts.recognizer.openStream?.() ?? null;
     this.engine.start(0);
     this.emit();
   }
@@ -188,6 +216,8 @@ export class PrayerController {
 
   stop() {
     this.stopped = true;
+    this.stream?.close();
+    this.stream = null;
     this.hint.release();
   }
 
@@ -199,7 +229,8 @@ export class PrayerController {
 
     const chunkMs = (pcm.length / SAMPLE_RATE) * 1000;
     const db = rmsDb(pcm);
-    this.ring.push(pcm);
+    if (this.stream) this.stream.push(pcm, t);
+    else this.ring.push(pcm);
     this.status.db = db;
 
     const ev = this.detector.push(db, chunkMs, t);
@@ -217,7 +248,7 @@ export class PrayerController {
       } else {
         this.engine.onSpeaking(t);
       }
-      const every = Math.min(RECOGNIZE_MAX_MS, Math.max(RECOGNIZE_MIN_MS, this.inferMs * 2.5));
+      const every = this.stream ? STREAM_LOOK_MS : Math.min(RECOGNIZE_MAX_MS, Math.max(RECOGNIZE_MIN_MS, this.inferMs * 2.5));
       if (t - this.lastRecognizeAt >= every) void this.recognize(t);
     } else if (ev?.kind === 'silent') {
       if (this.status.speaking) {
@@ -233,6 +264,8 @@ export class PrayerController {
 
   private tickSilence() {
     if (this.stopped || this.busy) return; // wait for the final recognition
+    // Tilawa may still be placing the last words: they count before any hint.
+    if (this.stream) this.follow(0);
     const t = this.now();
     const silentMs = this.detector.silentMs(t);
     this.engine.onSilence(t, silentMs);
@@ -253,6 +286,13 @@ export class PrayerController {
   }
 
   private async recognize(t: number) {
+    if (this.stream) {
+      this.lastRecognizeAt = t;
+      const speechMs = this.speechSinceRecognizeMs;
+      this.speechSinceRecognizeMs = 0;
+      this.follow(speechMs);
+      return;
+    }
     if (this.busy) return;
     this.busy = true;
     this.lastRecognizeAt = t;
@@ -340,6 +380,78 @@ export class PrayerController {
     } finally {
       this.busy = false;
     }
+  }
+
+  /**
+   * A streaming recognizer's look: where it placed the reciter since the last
+   * one, as the same inputs the windowed path gives the engine. Its places are
+   * already sure (Tilawa only locks where the words fit one place in the
+   * Quran), so there is no whole-Quran search; the engine's own rules about
+   * where a user may be still apply.
+   */
+  private follow(speechMs: number) {
+    if (!this.stream || this.stopped) return;
+    const take = this.stream.take();
+    const now = this.now();
+    const e = this.engine;
+    const p = take.place && this.sure(take.place);
+    if (take.place && !p) {
+      this.unplacedSpeechMs = 0; // words were heard, just not trusted yet
+      return;
+    }
+    if (p) {
+      this.unplacedSpeechMs = 0;
+      // A word placed then: the silence clock can't have started before it.
+      this.detector.markSpeech(p.at);
+      e.onSpeaking(p.at);
+      const transcript = `${p.surah}:${p.ayah} · word ${p.word} of ${p.wordCount}`;
+      const coverage = Math.min(1, p.word / Math.max(1, p.wordCount));
+      let track: TrackResult | null = null;
+      let r: RecognizerResult | null = null;
+      if (p.surah === FATIHA_SURAH && e.surah !== FATIHA_SURAH) {
+        // Al-Fatiha's first ayah is the basmala, which opens every surah: it starts nothing.
+        if (p.ayah > 1) r = { surah: FATIHA_SURAH, ayah: p.ayah, ayahEnd: null, score: 1, transcript, coverage };
+      } else if (e.trackingRegion().some((x) => x.surah === p.surah && x.ayah === p.ayah)) {
+        track = { surah: p.surah, ayah: p.ayah, wordIndex: p.word - 1, wordCount: p.wordCount, coverage, fromSurah: p.surah, fromAyah: p.ayah, matched: p.word, quality: 1 };
+      } else {
+        r = { surah: p.surah, ayah: p.ayah, ayahEnd: null, score: 1, transcript, coverage };
+      }
+      this.status.lastTranscript = transcript;
+      this.status.lastScore = null;
+      e.onRecognition(now, r, transcript, speechMs, Infinity, track);
+    } else if (take.phrase) {
+      // Takbir, or the ruku / sujud words: the user has moved in the prayer. To the engine, all are a takbir: pause.
+      this.unplacedSpeechMs = 0;
+      this.status.lastTranscript = take.phrase;
+      e.onRecognition(now, null, TAKBIR, speechMs, Infinity);
+    } else if (speechMs > 0) {
+      this.unplacedSpeechMs += speechMs;
+      if (this.unplacedSpeechMs >= UNPLACED_SPEECH_MS) e.onRecognition(now, null, '…', speechMs, Infinity);
+    } else {
+      return;
+    }
+    this.emit();
+  }
+
+  /** Does `b` carry on from `a`: further into the same ayah, or into the next one? */
+  private static follows(a: StreamPlace, b: StreamPlace): boolean {
+    if (a.surah !== b.surah) return false;
+    return (b.ayah === a.ayah && b.word > a.word) || b.ayah === a.ayah + 1;
+  }
+
+  /** The place, once it can be trusted (see PLACE_CARRIES_ON_MS); null while it waits for a second. */
+  private sure(p: StreamPlace): StreamPlace | null {
+    const last = this.placed;
+    const carriesOn = last !== null && p.at - last.at <= PLACE_CARRIES_ON_MS && (PrayerController.follows(last, p) || (p.surah === last.surah && p.ayah === last.ayah));
+    const pend = this.pending;
+    const confirms = pend !== null && p.at - pend.at <= PLACE_CONFIRM_MS && PrayerController.follows(pend, p);
+    if (carriesOn || confirms) {
+      this.placed = p;
+      this.pending = null;
+      return p;
+    }
+    this.pending = p;
+    return null;
   }
 
   /** Al-Fatiha 2 to 7, as the recognizer spells it. */

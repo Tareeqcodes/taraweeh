@@ -2,7 +2,7 @@
   "cli": { "version": ">= 16.0.0", "appVersionSource": "remote" },
   "build": {
     "development": { "environment": "development", "developmentClient": true, "distribution": "internal", "env": { "TIME_SENSITIVE": "1" } },
-    "preview": { "environment": "preview", "distribution": "internal", "android": { "buildType": "apk" }, "env": { "TIME_SENSITIVE": "1", "EXPO_PUBLIC_DEV_TOOLS": "1" } },
+    "preview": { "environment": "preview", "distribution": "internal", "android": { "buildType": "apk" }, "env": { "TIME_SENSITIVE": "1" } },
     "production": { "environment": "production", "autoIncrement": true, "env": { "TIME_SENSITIVE": "1" } }
   },
   "submit": { "production": {} }

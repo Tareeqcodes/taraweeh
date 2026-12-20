@@ -87,13 +87,10 @@ vi.mock('expo-network', () => ({
 vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove() {} }) } }));
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } }));
 
-const CHECKSUMS: Record<string, string> = {
-  'quran.json': '6e6f31f642c701b49a1ba090311ca4c7a97c6a5b79a302712dff815a9d7b3d03',
-  'vocab.json': 'c55877f3bff8bc3aaefc160e8c2fb88cb349088d092513d40210ccfe535e671b',
-  'quran_ctc_tokens.json': '96aa32d188d075598536fcbb936dc793466fce2a8da331e48f15932022f4dce8',
-  'fastconformer_full_mixed.onnx': '4767182cd92975869f81a7e32700b14ca2b04e8dc97a15ff220a8697f4639488',
-};
-const MODEL = 'fastconformer_full_mixed.onnx';
+/** Each file's checksum, by its name on disk: filled from the engine's own list once it is loaded. */
+const CHECKSUMS: Record<string, string> = {};
+/** The model file, as the server names it: the big one, downloaded in several pieces. */
+const MODEL = 'model.onnx';
 const good = (_n: string, from: number, to: number) => new Uint8Array(to - from + 1);
 
 let assets: typeof import('../src/asr/modelAssets');
@@ -108,6 +105,7 @@ beforeEach(async () => {
   w.net = { type: 'WIFI', isConnected: true };
   assets = await import('../src/asr/modelAssets');
   dl = await import('../src/asr/modelDownload');
+  for (const a of assets.NEEDED) CHECKSUMS[a.file().name] = a.sha256;
 });
 
 describe('downloading the model', () => {
@@ -115,13 +113,13 @@ describe('downloading the model', () => {
     const seen: number[] = [];
     await assets.downloadModelAssets((p) => seen.push(p));
     expect(assets.modelAssetsReady()).toBe(true);
-    expect([...w.disk.keys()].sort()).toEqual([...assets.MODEL_FILES].sort());
+    expect([...w.disk.keys()].sort()).toEqual(assets.NEEDED.map((a) => a.file().name).sort());
     expect(seen).toEqual([...seen].sort((a, b) => a - b)); // progress never goes backwards
     expect(seen.at(-1)).toBe(1);
   });
 
   it('carries on from the last whole piece after the connection drops', async () => {
-    const cut = 24 * 1024 * 1024;
+    const cut = 16 * 1024 * 1024; // the third 8 MB piece of the 25 MB model
     w.serve = (n, from, to) => {
       if (n === MODEL && from === cut) throw new Error('connection lost');
       return good(n, from, to);
@@ -137,15 +135,30 @@ describe('downloading the model', () => {
   });
 
   it('never uses a damaged file', async () => {
-    w.serve = (n, from, to) => good(n, from, to).fill(n === 'vocab.json' ? 9 : 0);
+    w.serve = (n, from, to) => good(n, from, to).fill(n === 'quran.json' ? 9 : 0);
     await expect(assets.downloadModelAssets()).rejects.toThrow('damaged');
-    expect(w.disk.has('vocab.json')).toBe(false);
-    expect(w.disk.has('vocab.json.part')).toBe(false);
+    expect(w.disk.has('quran.json')).toBe(false);
+    expect(w.disk.has('quran.json.part')).toBe(false);
   });
 
   it('refuses a piece of the wrong size (a server that ignored the range)', async () => {
     w.serve = (n, from, to) => new Uint8Array(to - from + 100);
     await expect(assets.downloadModelAssets()).rejects.toThrow('interrupted');
+  });
+});
+
+describe('the files for Tilawa', () => {
+  it('are Tilawa’s model and reference, and our Quran text: about 37 MB, not our own 104 MB model', () => {
+    expect(assets.NEEDED.map((a) => a.url.split('/').pop())).toEqual(['quran.json', 'model.onnx', 'ref-v3.json']);
+    expect(assets.MODEL_MB).toBe(37);
+  });
+
+  it('once here, the old model’s files are removed, but not the Quran text', async () => {
+    for (const n of ['fastconformer_full_mixed.onnx', 'vocab.json', 'quran_ctc_tokens.json']) w.disk.set(n, new Uint8Array(3));
+    await assets.downloadModelAssets();
+    expect(w.disk.has('fastconformer_full_mixed.onnx')).toBe(false);
+    expect(w.disk.has('vocab.json')).toBe(false);
+    expect(w.disk.has('quran.json')).toBe(true);
   });
 });
 

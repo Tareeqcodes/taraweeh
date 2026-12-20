@@ -35,7 +35,7 @@ export default function NewCircle() {
   return (
     <NightScreen title="New circle">
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', gap: 34, paddingVertical: 24 }}>
-        <NameField label="What is it called?" value={name} onChange={setName} max={NAME_MAX} placeholder="Five Star" big autoFocus={!!profile} />
+        <NameField label="What is it called?" value={name} onChange={setName} max={NAME_MAX} placeholder="Family" big autoFocus={!!profile} />
         <NameField label="Your name in it" value={person} onChange={setTyped} max={PERSON_MAX} />
       </ScrollView>
       <Problem text={problem} />

@@ -1,0 +1,14 @@
+{
+  "name": "compare-tilawa",
+  "private": true,
+  "type": "module",
+  "description": "Side-by-side test: our listening engine vs @tilawa/core on the same real recitations. Not part of the app.",
+  "dependencies": {
+    "@tilawa/core": "2.5.1",
+    "onnxruntime-node": "1.24.3"
+  },
+  "scripts": {
+    "setup": "node prepare.mjs",
+    "compare": "cd ../.. && npx vitest run --config scripts/compare-tilawa/vitest.config.mts --disable-console-intercept"
+  }
+}

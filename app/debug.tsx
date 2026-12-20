@@ -6,6 +6,7 @@ import { router } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { getRecognizer } from '../src/asr';
+import type { PositionStream } from '../src/asr/Recognizer';
 import { addSampleNights, removeSampleNights } from '../src/store/sampleNights';
 import { SilenceDetector, rmsDb } from '../src/audio/SilenceDetector';
 import { allowListening } from '../src/audio/permissions';
@@ -31,12 +32,29 @@ export default function Debug() {
   const lastRun = useRef(0);
   const t0 = useRef(Date.now());
   const wasSpeaking = useRef(false);
+  const stream = useRef<PositionStream | null>(null);
 
   const run = async () => {
     if (busy.current) return;
     busy.current = true;
     lastRun.current = Date.now();
     const started = Date.now();
+    // Tilawa streams: show where it has placed the reciter, and any prayer phrase it heard.
+    if (stream.current) {
+      const take = stream.current.take();
+      busy.current = false;
+      if (!take.place && !take.phrase) return;
+      const p = take.place;
+      const line: Line = {
+        t: ((Date.now() - t0.current) / 1000).toFixed(1),
+        text: take.phrase ? `heard: ${take.phrase}` : '',
+        ref: p ? `${p.surah}:${p.ayah} · word ${p.word}/${p.wordCount}` : 'phrase',
+        score: null,
+        ms: 0,
+      };
+      setLines((l) => [line, ...l].slice(0, 60));
+      return;
+    }
     try {
       const r = await getRecognizer().recognize(buf.current.slice());
       const line: Line = {
@@ -53,6 +71,7 @@ export default function Debug() {
   };
 
   const mic = useMicStream((pcm) => {
+    stream.current?.push(pcm, Date.now() - t0.current);
     const next = new Float32Array(Math.min(WINDOW, buf.current.length + pcm.length));
     const keep = next.length - pcm.length;
     next.set(buf.current.subarray(buf.current.length - keep), 0);
@@ -71,12 +90,14 @@ export default function Debug() {
       setSpeaking(false);
       void run();
     }
-    if (det.current.isSpeaking && Date.now() - lastRun.current > 1500) void run();
+    if (det.current.isSpeaking && Date.now() - lastRun.current > (stream.current ? 400 : 1500)) void run();
   });
 
   const toggle = async () => {
     if (running) {
       await mic.stop();
+      stream.current?.close();
+      stream.current = null;
       setRunning(false);
       return;
     }
@@ -86,6 +107,7 @@ export default function Debug() {
       det.current = new SilenceDetector();
       t0.current = Date.now();
       buf.current = new Float32Array(0);
+      stream.current = getRecognizer().openStream?.() ?? null;
       await mic.start(await allowListening());
       setRunning(true);
     } catch (e) {
@@ -102,6 +124,9 @@ export default function Debug() {
         <Text style={s.dim}>
           {db.toFixed(0)} dB · floor {floor === null ? 'calibrating' : floor.toFixed(0)}
         </Text>
+      </View>
+      <View style={s.card}>
+        <Text style={s.dim}>Listening engine: {getRecognizer().name}</Text>
       </View>
       <Pressable style={[s.ghost, { paddingVertical: 10 }]} onPress={() => router.push('/prayer-preview')}>
         <Text style={s.ghostText}>Preview prayer screens</Text>

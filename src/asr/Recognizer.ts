@@ -35,8 +35,35 @@ export type RecognizeOptions = {
   noiseFloorDb?: number | null;
 };
 
+/** A prayer phrase heard in the stream (see asr/tilawa/phrases.ts). */
+export type StreamPhrase = 'takbir' | 'ruku' | 'sujud' | 'tasmi' | 'tahmid' | 'taslim';
+
+/** Where a streaming recognizer has placed the reciter, on the controller's clock. */
+export type StreamPlace = { surah: number; ayah: number; /** 1-based. */ word: number; wordCount: number; at: number };
+
+/** What a stream heard since the last `take()`. */
+export type StreamTake = {
+  /** The latest new place (a word further on, or another ayah), or null when it hasn't moved. */
+  place: StreamPlace | null;
+  /** A prayer phrase completed since the last take (not inside recited Quran text). */
+  phrase: StreamPhrase | null;
+};
+
+/**
+ * A recognizer that follows the audio itself (Tilawa): the controller pushes
+ * every chunk and asks where the reciter is, instead of handing it windows.
+ */
+export interface PositionStream {
+  /** One mic chunk of 16 kHz mono PCM, and the controller's time at its end. */
+  push(pcm: Float32Array, at: number): void;
+  take(): StreamTake;
+  close(): void;
+}
+
 export interface Recognizer {
   readonly name: string;
+  /** Streaming recognizers: start following a new prayer. The controller then uses no windows. */
+  openStream?(): PositionStream;
   load(onProgress?: (fraction: number) => void): Promise<void>;
   /**
    * Recognise one window of 16 kHz mono PCM. Returns null when nothing passes
